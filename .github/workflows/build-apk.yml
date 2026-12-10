@@ -38,11 +38,12 @@ jobs:
         run: |
           rm -rf server/web
           cp -r app/build/web server/web
+          find server/web -name '*.symbols' -delete   # nur Debug-Infos, gross
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add server/web
           git diff --cached --quiet || git commit -m "Web-App aktualisiert [skip ci]"
-          git pull --rebase origin main && git push origin HEAD:main
+          git pull --rebase --autostash origin main && git push origin HEAD:main
       - uses: actions/upload-artifact@v4
         with:
           name: malerrapport-apk
