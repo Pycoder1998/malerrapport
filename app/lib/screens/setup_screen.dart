@@ -42,6 +42,13 @@ class _SetupScreenState extends State<SetupScreen> {
     }
   }
 
+  Future<void> _demo() async {
+    await Store.i.demoStarten();
+    if (!mounted) return;
+    Navigator.of(context)
+        .pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
+  }
+
   @override
   void dispose() {
     _server.dispose();
@@ -121,6 +128,11 @@ class _SetupScreenState extends State<SetupScreen> {
                         ),
                       )
                     : const Text('Anmelden'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _busy ? null : _demo,
+                child: const Text('Demo ansehen (ohne Server)'),
               ),
             ],
           ),

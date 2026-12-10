@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'models.dart';
+import 'store.dart';
 
 class ApiException implements Exception {
   final String message;
@@ -62,15 +63,26 @@ class Api {
     throw ApiException(msg, retry: retry);
   }
 
+  /// Demo-Modus: kein Server, alles lokal (zum Ausprobieren der App).
+  bool get demo => server == Store.demoServer;
+
+  static const demoWorkers = [
+    Worker(1, 'Robin'),
+    Worker(2, 'Hans Muster'),
+    Worker(3, 'Peter Kälin'),
+  ];
+
   Uri _u(String path, [Map<String, String>? q]) =>
       Uri.parse('$server$path').replace(queryParameters: q);
 
   Future<Worker> me() async {
+    if (demo) return demoWorkers.first;
     final j = await _send(() => http.get(_u('/api/me'), headers: _headers));
     return Worker.fromJson(j as Map<String, dynamic>);
   }
 
   Future<List<Worker>> workers() async {
+    if (demo) return demoWorkers;
     final j = await _send(
       () => http.get(_u('/api/workers'), headers: _headers),
     ) as List;
@@ -79,6 +91,11 @@ class Api {
 
   /// Gibt die Rapport-Nummer zurück.
   Future<String> submit(Rapport r) async {
+    if (demo) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      final n = Store.i.rapporte.where((x) => x.nr != null).length + 1;
+      return '${r.datum.year}-${n.toString().padLeft(4, '0')}';
+    }
     final j = await _send(
       () => http.post(
         _u('/api/reports'),
@@ -91,6 +108,22 @@ class Api {
 
   /// Minuten des angemeldeten Mitarbeiters im Monat (YYYY-MM).
   Future<({int minuten, int tage})> stundenMonat(String month) async {
+    if (demo) {
+      // aus den lokal "gesendeten" Rapporten des Demo-Benutzers rechnen
+      var minuten = 0;
+      final tage = <String>{};
+      for (final r in Store.i.rapporte) {
+        if (r.status != RapportStatus.gesendet) continue;
+        if (!isoDatum(r.datum).startsWith(month)) continue;
+        for (final e in r.eintraege) {
+          if (e.workerId == demoWorkers.first.id) {
+            minuten += e.minutes ?? 0;
+            tage.add(isoDatum(r.datum));
+          }
+        }
+      }
+      return (minuten: minuten, tage: tage.length);
+    }
     final j = await _send(
       () => http.get(_u('/api/hours/me', {'month': month}), headers: _headers),
     ) as Map<String, dynamic>;

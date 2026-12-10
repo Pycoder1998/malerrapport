@@ -18,6 +18,9 @@ class Store {
   List<Rapport> rapporte = [];
   bool _sending = false;
 
+  static const demoServer = 'demo';
+  bool get demo => server == demoServer;
+
   bool get angemeldet => server.isNotEmpty && code.isNotEmpty && me != null;
   Api get api => Api(server, code);
 
@@ -58,7 +61,96 @@ class Store {
     );
   }
 
+  /// Demo ohne Server: Beispiel-Mitarbeiter und -Rapporte anlegen.
+  Future<void> demoStarten() async {
+    await anmelden(demoServer, 'demo');
+    final w = Api.demoWorkers;
+    final heute = DateTime.now();
+    DateTime tag(int vor) => DateTime(heute.year, heute.month, heute.day - vor);
+    rapporte = [
+      Rapport(
+        datum: tag(0),
+        kunde: 'Familie Kälin',
+        adresse: 'Hauptstrasse 12, 8840 Einsiedeln',
+        objekt: 'EFH, Wohnzimmer + Gang',
+        arbeiten:
+            'Wände abgedeckt, Risse gespachtelt und geschliffen. '
+            '2× gestrichen mit Dispersion weiss matt.',
+        eintraege: [
+          ZeitEintrag(
+            workerId: w[0].id,
+            workerName: w[0].name,
+            start: '07:00',
+            ende: '17:15',
+            pauseMin: 75,
+          ),
+          ZeitEintrag(
+            workerId: w[1].id,
+            workerName: w[1].name,
+            start: '07:30',
+            ende: '16:00',
+            pauseMin: 60,
+          ),
+        ],
+        material: [
+          MaterialPos(
+            artikel: 'Dispersion weiss matt',
+            menge: 15,
+            einheit: 'l',
+          ),
+          MaterialPos(artikel: 'Abdeckvlies', menge: 1.5, einheit: 'Rolle'),
+        ],
+      ),
+      Rapport(
+        datum: tag(2),
+        kunde: 'Kloster Einsiedeln',
+        objekt: 'Gästehaus, Gang 2. OG',
+        arbeiten: 'Türrahmen geschliffen und lackiert.',
+        eintraege: [
+          ZeitEintrag(
+            workerId: w[0].id,
+            workerName: w[0].name,
+            start: '07:00',
+            ende: '12:00',
+            pauseMin: 15,
+          ),
+        ],
+        status: RapportStatus.gesendet,
+        nr: '${heute.year}-0002',
+      ),
+      Rapport(
+        datum: tag(5),
+        kunde: 'Gemeinde Einsiedeln',
+        objekt: 'Schulhaus Brüel',
+        arbeiten: 'Schulzimmer 3 gestrichen.',
+        eintraege: [
+          ZeitEintrag(
+            workerId: w[0].id,
+            workerName: w[0].name,
+            start: '07:00',
+            ende: '16:45',
+            pauseMin: 60,
+          ),
+          ZeitEintrag(
+            workerId: w[2].id,
+            workerName: w[2].name,
+            start: '07:00',
+            ende: '16:45',
+            pauseMin: 60,
+          ),
+        ],
+        status: RapportStatus.gesendet,
+        nr: '${heute.year}-0001',
+      ),
+    ];
+    await _persist();
+  }
+
   Future<void> abmelden() async {
+    if (demo) {
+      rapporte = [];
+      await _persist();
+    }
     server = '';
     code = '';
     me = null;

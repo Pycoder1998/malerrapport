@@ -159,7 +159,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           children: [
             const Text('Rapporte'),
             Text(
-              store.me?.name ?? '',
+              store.demo
+                  ? '${store.me?.name ?? ''} · Demo'
+                  : store.me?.name ?? '',
               style: tt.bodyMedium?.copyWith(color: AppFarben.textLeise),
             ),
           ],
