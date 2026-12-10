@@ -503,14 +503,44 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
+  Widget _entfernen(MaterialPos m) => IconButton(
+    icon: const Icon(Icons.close, size: 20),
+    color: AppFarben.textLeise,
+    tooltip: 'Entfernen',
+    onPressed: () => _changed(() => r.material.remove(m)),
+  );
+
+  Widget _mengeFeld(
+    MaterialPos m, {
+    required String label,
+    String? suffix,
+    String? hint,
+  }) {
+    return TextFormField(
+      initialValue: m.menge == 0 ? '' : _zahl(m.menge),
+      readOnly: ro,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: suffix,
+        hintText: hint,
+      ),
+      onChanged: (v) {
+        m.menge = double.tryParse(v.replaceAll(',', '.')) ?? 0;
+        _dirty = true;
+      },
+    );
+  }
+
+  /// Material, das ein anderer schon erfasst hat: nur die zusätzliche Menge.
   Widget _gemeinsamZeile(MaterialPos m) {
     return Padding(
       key: ObjectKey(m),
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         children: [
           Expanded(
-            flex: 5,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -526,101 +556,68 @@ class _ReportScreenState extends State<ReportScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: TextFormField(
-              initialValue: m.menge == 0 ? '' : _zahl(m.menge),
-              readOnly: ro,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-              ],
-              decoration: const InputDecoration(
-                labelText: '+ Menge',
-                hintText: '0',
-              ),
-              onChanged: (v) {
-                m.menge = double.tryParse(v.replaceAll(',', '.')) ?? 0;
-                _dirty = true;
-              },
+          SizedBox(
+            width: 118,
+            child: _mengeFeld(
+              m,
+              label: 'Zusätzlich',
+              suffix: m.einheit,
+              hint: '0',
             ),
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: Text(m.einheit, textAlign: TextAlign.center),
-          ),
-          if (!ro)
-            IconButton(
-              icon: const Icon(Icons.close, size: 20),
-              color: AppFarben.textLeise,
-              onPressed: () => _changed(() => r.material.remove(m)),
-            ),
+          if (!ro) _entfernen(m),
         ],
       ),
     );
   }
 
+  /// Eigenes Material: Artikel oben, Menge + Einheit darunter.
   Widget _materialZeile(MaterialPos m) {
     if (m.mitbenutzt) return _gemeinsamZeile(m);
     return Padding(
       key: ObjectKey(m),
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
         children: [
-          Expanded(
-            flex: 5,
-            child: TextFormField(
-              initialValue: m.artikel,
-              readOnly: ro,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(labelText: 'Artikel'),
-              onChanged: (v) {
-                m.artikel = v;
-                _dirty = true;
-              },
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: TextFormField(
-              initialValue: m.menge == 0 ? '' : _zahl(m.menge),
-              readOnly: ro,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+          Row(
+            children: [
+              Expanded(
+                child: TextFormField(
+                  initialValue: m.artikel,
+                  readOnly: ro,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(labelText: 'Artikel'),
+                  onChanged: (v) {
+                    m.artikel = v;
+                    _dirty = true;
+                  },
+                ),
               ),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-              ],
-              decoration: const InputDecoration(labelText: 'Menge'),
-              onChanged: (v) {
-                m.menge = double.tryParse(v.replaceAll(',', '.')) ?? 0;
-                _dirty = true;
-              },
-            ),
+              if (!ro) _entfernen(m),
+            ],
           ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 2,
-            child: TextFormField(
-              initialValue: m.einheit,
-              readOnly: ro,
-              decoration: const InputDecoration(labelText: 'Einheit'),
-              onChanged: (v) {
-                m.einheit = v;
-                _dirty = true;
-              },
-            ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: _mengeFeld(m, label: 'Menge')),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextFormField(
+                  initialValue: m.einheit,
+                  readOnly: ro,
+                  decoration: const InputDecoration(
+                    labelText: 'Einheit',
+                    hintText: 'l, kg, Stk',
+                  ),
+                  onChanged: (v) {
+                    m.einheit = v;
+                    _dirty = true;
+                  },
+                ),
+              ),
+              if (!ro) const SizedBox(width: 48),
+            ],
           ),
-          if (!ro)
-            IconButton(
-              icon: const Icon(Icons.close, size: 20),
-              color: AppFarben.textLeise,
-              onPressed: () => _changed(() => r.material.remove(m)),
-            ),
         ],
       ),
     );

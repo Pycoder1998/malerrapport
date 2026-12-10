@@ -69,17 +69,15 @@ class _SetupScreenState extends State<SetupScreen> {
             shrinkWrap: true,
             padding: const EdgeInsets.all(24),
             children: [
-              Container(
-                width: 56,
-                height: 56,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppFarben.akzent,
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ClipRRect(
                   borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(
-                  Icons.format_paint_outlined,
-                  color: Colors.white,
+                  child: Image.asset(
+                    'assets/app_icon.png',
+                    width: 56,
+                    height: 56,
+                  ),
                 ),
               ),
               const SizedBox(height: 20),

@@ -91,7 +91,12 @@ class Api {
   Future<String> submit(Rapport r) async {
     if (demo) {
       await Future<void>.delayed(const Duration(milliseconds: 700));
-      final n = Store.i.rapporte.where((x) => x.nr != null).length + 1;
+      final n =
+          [
+            ...Store.i.demoAndere,
+            ...Store.i.rapporte,
+          ].where((x) => x.nr != null).length +
+          1;
       return '${r.datum.year}-${n.toString().padLeft(4, '0')}';
     }
     final j = await _send(
@@ -178,7 +183,7 @@ class Api {
             String,
             ({String artikel, String einheit, double menge, List<String> von})
           >{};
-      for (final r in Store.i.rapporte) {
+      for (final r in [...Store.i.demoAndere, ...Store.i.rapporte]) {
         if (r.status != RapportStatus.gesendet || r.id == ohneRapport) continue;
         if (r.baustelleId != baustelleId ||
             isoDatum(r.datum) != isoDatum(datum)) {

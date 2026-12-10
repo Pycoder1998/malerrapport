@@ -23,6 +23,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/app_icon.png
   # Schrift mitliefern: die Web-App lädt so nichts von Google nach
   fonts:
     - family: Roboto

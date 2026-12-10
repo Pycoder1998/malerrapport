@@ -23,6 +23,10 @@ class Store {
   Worker? me;
   List<Worker> workers = [];
   List<Rapport> rapporte = [];
+
+  /// Nur Demo: Rapporte der anderen (erscheinen nicht in der eigenen Liste,
+  /// liefern aber das "schon erfasste" Material).
+  List<Rapport> demoAndere = [];
   bool _sending = false;
 
   static const demoServer = 'demo';
@@ -40,6 +44,10 @@ class Store {
     workers = (jsonDecode(_p.getString('workers') ?? '[]') as List)
         .map((e) => Worker.fromJson(e as Map<String, dynamic>))
         .toList();
+    demoAndere = [
+      for (final e in jsonDecode(_p.getString('demo_andere') ?? '[]') as List)
+        Rapport.fromJson(e as Map<String, dynamic>),
+    ];
     baustellen = (jsonDecode(_p.getString('baustellen') ?? '[]') as List)
         .map((e) => Baustelle.fromJson(e as Map<String, dynamic>))
         .toList();
@@ -208,6 +216,8 @@ class Store {
     if (demo) {
       rapporte = [];
       baustellen = [];
+      demoAndere = [];
+      await _p.remove('demo_andere');
       await _persist();
       await _baustellenSpeichern();
     }
