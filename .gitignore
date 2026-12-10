@@ -1,0 +1,8 @@
+__pycache__/
+server/data/
+app/.dart_tool/
+app/build/
+app/android/
+app/ios/
+app/test/
+app/pubspec.lock
