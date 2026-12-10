@@ -26,7 +26,7 @@ STATE = HERE / ".pc_sync_state.json"
 
 DEFAULT_INI = """[sync]
 # Adresse vom Server (mit https://)
-server = https://rapport.deine-domain.ch
+server = https://cipher-messenger.ch:8443/rapport
 # Zugangscode vom Sync-Konto (manage.py add "Büro-PC" --sync-only)
 code = XXXX-XXXX-XXXX-XXXX
 # Zielordner auf diesem PC

@@ -6,7 +6,7 @@ import 'api.dart';
 import 'models.dart';
 
 /// Standard-Server – die Arbeiter müssen nur ihren Code eingeben.
-const kStandardServer = 'https://rapport.cipher-messenger.ch';
+const kStandardServer = 'https://cipher-messenger.ch:8443/rapport';
 
 /// Lokaler Speicher: Zugang, Mitarbeiterliste, alle Rapporte (Entwürfe + Warteschlange).
 class Store {
