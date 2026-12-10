@@ -5,6 +5,9 @@ on:
     paths: ["app/**", ".github/workflows/build-apk.yml"]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -32,3 +35,10 @@ jobs:
         with:
           name: malerrapport-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
+      - name: Als Test-Release veröffentlichen (direkter APK-Download)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-${{ github.run_number }}
+          name: Testversion ${{ github.run_number }}
+          prerelease: true
+          files: app/build/app/outputs/flutter-apk/app-release.apk
