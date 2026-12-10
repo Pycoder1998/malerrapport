@@ -80,6 +80,28 @@ flutter build ipa                     # iOS, nur uf em Mac mit Xcode + Apple-Dev
 - Dä Server vergit d'Rapport-Nr. (`2026-0001`, …). Doppelts Sendä (z.B. Funkloch grad bi de Antwort) git kei doppleti Rapport.
 - Obä gsehsch dini Stundä vom aktuellä Monet.
 
+## Baustellä und gmeinsams Material
+
+- D'Arbeiter wähled i dä App e **Baustell** us dä Lischtä oder legäd e neui aa. Kunde, Adresse und Objekt chömed denn immer vo dä Baustell, so isch d'Schriibwiis überall gliich.
+- Sind meh Lüüt am gliichä Tag uf dä gliichä Baustell, zeigt d'App bim Material **«Heute auf dieser Baustelle schon erfasst»**. Mit **«Auch gebraucht»** wird dä Artikel nöd nomal zellt. Hät öpper en zweitä Kessel ufgmacht, trait er under «Zusätzlich» nur di zuäsätzlich Mängi ii.
+- Im PDF staht bi gmeinsam gnutztem Material «gemeinsam genutzt (erfasst von …)».
+- Im Excel git's s'Blatt **«Material pro Baustelle»**: jedä Artikel pro Baustell und Tag nur eimal zellt. Händ zwei dä gliich Artikel beidi sälber iitreit, isch d'Ziilä gälb markiert («möglicherweise doppelt erfasst»).
+- `manage.py baustellen` zeigt alli offene Baustellä, `manage.py baustelle-aus ID` schliesst eini ab.
+
+## Web-App fürs iPhone
+
+GitHub baut bi jedere App-Änderig au d'Web-App und leit si i `server/web/`. Dä Server liferet si under **`https://cipher-messenger.ch:8443/rapport/app/`** us. Alles (Grafik-Engine, Schrift) chunnt vom eigenä Server, nüt vo Google.
+
+Uf em iPhone: Link i **Safari** ufmachä → «Teilen» → **«Zum Home-Bildschirm»**. Denn hät mer es App-Symbol, und d'App lauft im Vollbild.
+
+## Update uf em Pi
+
+```bash
+cd /home/alarm/malerrapport && git pull
+cd server && SUDO_USER=alarm ./install_pi.sh
+```
+D'Datäbank wird automatisch nachgrüschtet, kei Date gönd verlorä.
+
 ## Verwaltig (`manage.py`)
 
 ```
