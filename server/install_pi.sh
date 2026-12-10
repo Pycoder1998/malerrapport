@@ -12,8 +12,11 @@ HIER="$(cd "$(dirname "$0")" && pwd)"
 
 [ "$(id -u)" = 0 ] || { echo "Bitte mit sudo startä"; exit 1; }
 
-echo "== Pakät"
-pacman -S --needed --noconfirm python >/dev/null
+echo "== Python"
+# Nur prüefä, nüt installierä: es einzelnes `pacman -S` wär uf Arch es
+# Teil-Update und cha s'System kaputt machä.
+command -v python >/dev/null || { echo "Python fehlt: zersch 'pacman -Syu python'"; exit 1; }
+python -c 'import venv' || { echo "Python-venv fehlt"; exit 1; }
 
 echo "== Datei nach $ZIEL"
 mkdir -p "$ZIEL/server" "$ZIEL/data"
