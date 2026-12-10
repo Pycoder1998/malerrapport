@@ -37,6 +37,7 @@ ThemeData _theme() {
 
   return ThemeData(
     useMaterial3: true,
+    fontFamily: 'Roboto',
     colorScheme: scheme,
     scaffoldBackgroundColor: AppFarben.hintergrund,
     appBarTheme: const AppBarTheme(

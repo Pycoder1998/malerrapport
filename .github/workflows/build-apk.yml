@@ -32,7 +32,7 @@ jobs:
       - name: APK bauen
         run: flutter build apk --release
       - name: Web-App bauen (iPhone)
-        run: flutter build web --release --base-href /rapport/app/
+        run: flutter build web --release --base-href /rapport/app/ --no-web-resources-cdn
       - name: Web-App ins Repo (server/web) legen
         working-directory: .
         run: |
