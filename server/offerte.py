@@ -45,63 +45,102 @@ def _menge(text: str):
 def _einheit(e: str) -> str:
     e = e.lower().rstrip(".")
     return {"m²": "m2", "m³": "m3", "st": "Stk", "stk": "Stk", "stück": "Stk", "pce": "Stk",
-            "pc": "Stk", "lt": "l", "lfm": "lm", "m1": "lm", "std": "h", "psch": "Pausch",
-            "pausch": "Pausch", "pau": "Pausch", "gl": "Pausch"}.get(e, e)
+            "pc": "Stk", "lt": "l", "lfm": "lm", "m1": "lm", "std": "h", "psch": "Psch",
+            "pausch": "Psch", "pau": "Psch", "gl": "Psch"}.get(e, e)
 
 
-def _zeilen(pdf_path: Path):
+# Magisoft & Co.: Einheit + Menge am Zeilenende ("... streichen. m2 98", "Psch. 7", "h 1.5")
+EINHEIT_MENGE_ENDE = re.compile(
+    r"(?:^|\s)(" + EINHEITEN + r")\s+(\d{1,3}(?:['’]\d{3})*(?:[.,]\d+)?|\d+(?:[.,]\d+)?)\s*$",
+    re.IGNORECASE,
+)
+TABELLENKOPF = re.compile(r"^pos\.?\s+(beschreibung|text|bezeichnung)", re.IGNORECASE)
+
+
+def _seiten(pdf_path: Path):
     import pdfplumber  # erst hier: Server startet auch ohne
     with pdfplumber.open(str(pdf_path)) as pdf:
         for page in pdf.pages:
-            for line in (page.extract_text() or "").splitlines():
-                line = " ".join(line.split())
-                if line:
-                    yield line
+            yield [" ".join(l.split()) for l in (page.extract_text() or "").splitlines() if l.strip()]
+
+
+def _zeilen(pdf_path: Path):
+    """Alle Zeilen ohne Kopf-/Fusszeilen, die sich auf mehreren Seiten wiederholen."""
+    seiten = list(_seiten(pdf_path))
+    wiederholt = set()
+    if len(seiten) > 1:
+        zaehler = {}
+        for zeilen in seiten:
+            for z in set(zeilen):
+                zaehler[z] = zaehler.get(z, 0) + 1
+        wiederholt = {z for z, n in zaehler.items() if n >= 2}
+    for zeilen in seiten:
+        for z in zeilen:
+            if z not in wiederholt:
+                yield z
+
+
+def _nr_wert(nr: str):
+    try:
+        return tuple(int(t) for t in nr.split("."))
+    except ValueError:
+        return None
+
+
+def _menge_einheit(text: str):
+    """(menge, einheit, rest) – Einheit+Menge am Ende (Magisoft) oder Menge+Einheit im Text."""
+    ende = EINHEIT_MENGE_ENDE.search(text)
+    if ende:
+        return _menge(ende.group(2)), _einheit(ende.group(1)), text[:ende.start()]
+    me = MENGE_EINHEIT.search(text)
+    if me:
+        return _menge(me.group(1)), _einheit(me.group(2)), text[:me.start()]
+    return None, "", text
 
 
 def positionen_lesen(pdf_path: Path) -> list:
-    """Vorschlag: [{nr, text, menge, einheit}, ...]"""
-    out, cur = [], None
+    """Vorschlag: [{nr, text, menge, einheit}, ...]
+
+    Kennt zwei Aufbauten:
+      * Menge vor Einheit in der Zeile ("2.1  Wände ... 86.5 m2  14.20  1'228.30")
+      * Einheit vor Menge am Zeilenende, Text läuft darunter weiter (Magisoft:
+        "4 Türfutter ... 1x Vorlack Psch. 7" / "und 1x Acryllack RAL 9010 streichen.")
+    Nummern ohne Menge und Einheit (z.B. "1 Ganze Wohnung") sind Kapitel und fallen weg.
+    """
+    bloecke, cur = [], None
 
     def abschliessen():
         if cur and cur["text"].strip():
             cur["text"] = re.sub(r"\s{2,}", " ", cur["text"]).strip(" -–:")
-            out.append(cur)
+            bloecke.append(cur)
 
     for line in _zeilen(pdf_path):
+        if TABELLENKOPF.match(line):
+            continue
         if UEBERSPRINGEN.search(line):
             abschliessen()
             cur = None
             continue
         m = POS_NR.match(line)
-        me = MENGE_EINHEIT.search(line)
-        # Eine neue Position: Nummer vorne, und (Punkt in der Nummer oder Menge in der Zeile).
-        # So werden PLZ ("8840 Einsiedeln") oder Jahreszahlen nicht zu Positionen.
-        if m and ("." in m.group(1) or me):
+        # neue Position nur, wenn die Nummer weiterzählt (sonst Text wie "1 Vorlack ...")
+        if m and cur is not None:
+            neu, alt = _nr_wert(m.group(1)), _nr_wert(cur["nr"])
+            if neu is not None and alt is not None and neu <= alt:
+                m = None
+        if m:
             abschliessen()
-            rest = m.group(2)
-            cur = {"nr": m.group(1), "text": "", "menge": None, "einheit": ""}
-            me = MENGE_EINHEIT.search(rest)
-            if me:
-                cur["menge"] = _menge(me.group(1))
-                cur["einheit"] = _einheit(me.group(2))
-                rest = rest[:me.start()]
-            cur["text"] = PREIS.sub("", rest).strip()
-        elif m:
-            # Kapitel-Überschrift ("2  Wände"): beendet die vorherige Position
-            abschliessen()
-            cur = None
+            menge, einheit, rest = _menge_einheit(m.group(2))
+            cur = {"nr": m.group(1), "text": PREIS.sub("", rest).strip(),
+                   "menge": menge, "einheit": einheit}
         elif cur is not None:
-            # Fortsetzungszeile: Menge nachtragen oder Text anhängen
-            if me and cur["menge"] is None:
-                cur["menge"] = _menge(me.group(1))
-                cur["einheit"] = _einheit(me.group(2))
-                line = line[:me.start()]
+            if cur["menge"] is None and not cur["einheit"]:
+                menge, einheit, line = _menge_einheit(line)
+                cur["menge"], cur["einheit"] = menge, einheit
             line = PREIS.sub("", line).strip()
-            if line and len(cur["text"]) < 400:
+            if line and len(cur["text"]) < 600:
                 cur["text"] += " " + line
     abschliessen()
-    return out
+    return [b for b in bloecke if b["menge"] is not None or b["einheit"]]
 
 
 # ---------------------------------------------------------------- PDF-Ordner + Links
