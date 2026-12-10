@@ -1,0 +1,15 @@
+[Unit]
+Description=Malerrapport-Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=robin
+WorkingDirectory=/opt/malerrapport/server
+Environment=MR_DATA_DIR=/opt/malerrapport/data
+Environment="MR_FIRMA=Malergeschäft Muster"
+ExecStart=/opt/malerrapport/venv/bin/uvicorn app:app --host 127.0.0.1 --port 8410 --workers 1
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

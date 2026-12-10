@@ -1,0 +1,34 @@
+name: Android APK bauen
+
+on:
+  push:
+    paths: ["app/**", ".github/workflows/build-apk.yml"]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.2
+          cache: true
+      - name: Android/iOS-Projekt erzeugen
+        run: ./setup_platforms.sh ch.malerrapport
+      - name: Analyse
+        run: flutter analyze
+      - name: APK bauen
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: malerrapport-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk

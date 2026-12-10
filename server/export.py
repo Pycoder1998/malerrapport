@@ -1,0 +1,267 @@
+"""PDF pro Rapport + Excel-Stundenübersicht."""
+import calendar
+import json
+import os
+import re
+import tempfile
+from datetime import date, datetime
+from pathlib import Path
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from db import OUT_DIR
+
+FIRMA = os.environ.get("MR_FIRMA", "Malergeschäft")
+MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
+          "August", "September", "Oktober", "November", "Dezember"]
+WOCHENTAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+
+
+def fmt_h(minutes: int) -> str:
+    return f"{minutes / 60:.2f}"
+
+
+def fmt_datum(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{WOCHENTAGE[d.weekday()]}, {d.day:02d}.{d.month:02d}.{d.year}"
+
+
+def safe_name(text: str, maxlen: int = 40) -> str:
+    text = re.sub(r"[^\w\- ]+", "", text, flags=re.UNICODE).strip()
+    text = re.sub(r"\s+", "_", text)
+    return text[:maxlen] or "Rapport"
+
+
+def _atomic_target(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_", suffix=path.suffix)
+    os.close(fd)
+    return Path(tmp)
+
+
+# ---------------------------------------------------------------- PDF
+
+def build_pdf(conn, report_id: str) -> str:
+    r = conn.execute(
+        "SELECT r.*, w.name AS author FROM reports r JOIN workers w ON w.id = r.author_id WHERE r.id = ?",
+        (report_id,)).fetchone()
+    entries = conn.execute(
+        "SELECT e.*, w.name FROM entries e JOIN workers w ON w.id = e.worker_id "
+        "WHERE e.report_id = ? ORDER BY e.id", (report_id,)).fetchall()
+    material = json.loads(r["material"] or "[]")
+
+    d = date.fromisoformat(r["datum"])
+    rel = Path("Rapporte") / f"{d.year}" / f"{d.month:02d}" / \
+        f"{r['datum']}_{r['nr']}_{safe_name(r['kunde'])}.pdf"
+    target = OUT_DIR / rel
+
+    ss = getSampleStyleSheet()
+    h1 = ParagraphStyle("h1", parent=ss["Heading1"], fontSize=16, spaceAfter=2 * mm)
+    h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=11.5, spaceBefore=5 * mm, spaceAfter=2 * mm)
+    body = ParagraphStyle("body", parent=ss["BodyText"], fontSize=10, leading=13)
+    small = ParagraphStyle("small", parent=body, fontSize=8.5, textColor=colors.grey)
+
+    def p(text):
+        return Paragraph((text or "–").replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br/>"), body)
+
+    grid = TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#b0b0b0")),
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8e8e8")),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ])
+
+    story = [
+        Paragraph(FIRMA.replace("&", "&amp;"), small),
+        Paragraph(f"Arbeitsrapport Nr. {r['nr']}", h1),
+    ]
+    info = Table([
+        ["Datum", fmt_datum(r["datum"])],
+        ["Kunde", p(r["kunde"])],
+        ["Adresse", p(r["adresse"])],
+        ["Objekt / Baustelle", p(r["objekt"])],
+    ], colWidths=[40 * mm, 130 * mm])
+    info.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 10),
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#d0d0d0")),
+    ]))
+    story += [info, Paragraph("Ausgeführte Arbeiten", h2), p(r["arbeiten"])]
+
+    # Stunden
+    rows = [["Mitarbeiter", "Beginn", "Ende", "Pause", "Stunden"]]
+    total = 0
+    for e in entries:
+        rows.append([e["name"], e["start"], e["ende"], f"{e['pause_min']} min", fmt_h(e["minutes"])])
+        total += e["minutes"]
+    rows.append(["Total", "", "", "", fmt_h(total)])
+    t = Table(rows, colWidths=[62 * mm, 25 * mm, 25 * mm, 28 * mm, 30 * mm])
+    st = TableStyle(grid.getCommands() + [
+        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#f4f4f4")),
+    ])
+    t.setStyle(st)
+    story += [Paragraph("Arbeitszeit", h2), t]
+
+    # Material
+    story.append(Paragraph("Material", h2))
+    if material:
+        mrows = [["Artikel", "Menge", "Einheit"]]
+        for m in material:
+            menge = m.get("menge", "")
+            if isinstance(menge, float) and menge.is_integer():
+                menge = int(menge)
+            mrows.append([p(m.get("artikel", "")), str(menge), m.get("einheit", "")])
+        mt = Table(mrows, colWidths=[110 * mm, 30 * mm, 30 * mm])
+        mt.setStyle(TableStyle(grid.getCommands() + [("ALIGN", (1, 0), (1, -1), "RIGHT")]))
+        story.append(mt)
+    else:
+        story.append(p("Kein Material erfasst."))
+
+    if r["bemerkungen"]:
+        story += [Paragraph("Bemerkungen", h2), p(r["bemerkungen"])]
+
+    story += [Spacer(1, 8 * mm),
+              Paragraph(f"Bestätigt und übermittelt von {r['author']} am "
+                        f"{datetime.fromisoformat(r['created_at']).strftime('%d.%m.%Y %H:%M')}", small)]
+
+    tmp = _atomic_target(target)
+    SimpleDocTemplate(str(tmp), pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm,
+                      topMargin=18 * mm, bottomMargin=18 * mm,
+                      title=f"Rapport {r['nr']}", author=FIRMA).build(story)
+    os.replace(tmp, target)
+    return str(rel)
+
+
+# ---------------------------------------------------------------- Excel
+
+THIN = Side(style="thin", color="B0B0B0")
+BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
+HEAD_FILL = PatternFill("solid", fgColor="E8E8E8")
+WEEKEND_FILL = PatternFill("solid", fgColor="F3F3F3")
+TOTAL_FILL = PatternFill("solid", fgColor="FFF2CC")
+BOLD = Font(bold=True)
+
+
+def build_excel(conn) -> str:
+    rows = conn.execute("""
+        SELECT r.datum, r.nr, r.kunde, r.objekt, w.name, e.start, e.ende, e.pause_min, e.minutes
+        FROM entries e
+        JOIN reports r ON r.id = e.report_id
+        JOIN workers w ON w.id = e.worker_id
+        ORDER BY r.datum, r.nr, w.name
+    """).fetchall()
+
+    wb = Workbook()
+    wb.remove(wb.active)
+
+    # Monatsblätter: neuester Monat zuerst
+    months = sorted({r["datum"][:7] for r in rows}, reverse=True)
+    for ym in months:
+        y, m = map(int, ym.split("-"))
+        ndays = calendar.monthrange(y, m)[1]
+        ws = wb.create_sheet(f"{MONATE[m - 1][:3]} {y}")
+        ws["A1"] = f"Stunden {MONATE[m - 1]} {y}"
+        ws["A1"].font = Font(bold=True, size=14)
+
+        per = {}  # name -> {tag: minuten}
+        for r in rows:
+            if r["datum"][:7] != ym:
+                continue
+            day = int(r["datum"][8:10])
+            per.setdefault(r["name"], {}).setdefault(day, 0)
+            per[r["name"]][day] += r["minutes"]
+        names = sorted(per)
+
+        hr = 3
+        ws.cell(hr, 1, "Mitarbeiter")
+        for day in range(1, ndays + 1):
+            wd = date(y, m, day).weekday()
+            c = ws.cell(hr, 1 + day, f"{WOCHENTAGE[wd]}\n{day}")
+            c.fill = WEEKEND_FILL if wd >= 5 else HEAD_FILL
+        ws.cell(hr, 1).fill = HEAD_FILL
+        ws.cell(hr, ndays + 2, "Total h").fill = HEAD_FILL
+        for col in range(1, ndays + 3):
+            c = ws.cell(hr, col)
+            c.font = BOLD
+            c.border = BORDER
+            c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        ws.row_dimensions[hr].height = 30
+
+        for i, name in enumerate(names):
+            row = hr + 1 + i
+            ws.cell(row, 1, name).border = BORDER
+            for day in range(1, ndays + 1):
+                c = ws.cell(row, 1 + day)
+                if day in per[name]:
+                    c.value = round(per[name][day] / 60, 2)
+                c.number_format = "0.00"
+                c.border = BORDER
+                if date(y, m, day).weekday() >= 5:
+                    c.fill = WEEKEND_FILL
+            tc = ws.cell(row, ndays + 2,
+                         f"=SUM({get_column_letter(2)}{row}:{get_column_letter(ndays + 1)}{row})")
+            tc.number_format = "0.00"
+            tc.font = BOLD
+            tc.fill = TOTAL_FILL
+            tc.border = BORDER
+
+        # Summenzeile
+        srow = hr + 1 + len(names)
+        ws.cell(srow, 1, "Total").font = BOLD
+        ws.cell(srow, 1).border = BORDER
+        for col in range(2, ndays + 3):
+            L = get_column_letter(col)
+            c = ws.cell(srow, col, f"=SUM({L}{hr + 1}:{L}{srow - 1})" if names else 0)
+            c.number_format = '0.00;-0.00;""'
+            c.font = BOLD
+            c.fill = TOTAL_FILL
+            c.border = BORDER
+
+        ws.column_dimensions["A"].width = 22
+        for day in range(1, ndays + 1):
+            ws.column_dimensions[get_column_letter(1 + day)].width = 6
+        ws.column_dimensions[get_column_letter(ndays + 2)].width = 10
+        ws.freeze_panes = ws.cell(hr + 1, 2)
+        ws.page_setup.orientation = "landscape"
+        ws.page_setup.fitToWidth = 1
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    # Alle Einträge
+    ws = wb.create_sheet("Alle Einträge")
+    head = ["Datum", "Rapport", "Kunde", "Objekt", "Mitarbeiter", "Beginn", "Ende", "Pause (min)", "Stunden"]
+    ws.append(head)
+    for c in ws[1]:
+        c.font = BOLD
+        c.fill = HEAD_FILL
+        c.border = BORDER
+    for r in rows:
+        ws.append([date.fromisoformat(r["datum"]), r["nr"], r["kunde"], r["objekt"], r["name"],
+                   r["start"], r["ende"], r["pause_min"], round(r["minutes"] / 60, 2)])
+    for row in ws.iter_rows(min_row=2):
+        row[0].number_format = "DD.MM.YYYY"
+        row[8].number_format = "0.00"
+    for col, w in zip("ABCDEFGHI", [12, 11, 26, 26, 20, 8, 8, 11, 9]):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "A2"
+    if rows:
+        ws.auto_filter.ref = f"A1:I{len(rows) + 1}"
+
+    if not months:
+        wb.move_sheet(ws, 0)
+
+    target = OUT_DIR / "Stundenuebersicht.xlsx"
+    tmp = _atomic_target(target)
+    wb.save(tmp)
+    os.replace(tmp, target)
+    return "Stundenuebersicht.xlsx"

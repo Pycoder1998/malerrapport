@@ -1,0 +1,217 @@
+"""Malerrapport-Server (läuft auf dem Orange Pi).
+
+Start:  uvicorn app:app --host 127.0.0.1 --port 8410
+"""
+import hashlib
+import json
+import threading
+from datetime import date, datetime
+from pathlib import Path
+from typing import List, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, field_validator
+
+import db
+import export
+
+app = FastAPI(title="Malerrapport", version="1.0")
+conn = db.connect()
+write_lock = threading.Lock()
+
+
+# ---------------------------------------------------------------- Auth
+
+def current_worker(authorization: str = Header(default="")):
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Kein Zugangscode")
+    row = conn.execute(
+        "SELECT id, name, is_admin FROM workers WHERE token_hash = ? AND active = 1",
+        (db.token_lookup_hash(authorization[7:]),)).fetchone()
+    if not row:
+        raise HTTPException(401, "Zugangscode ungültig")
+    return row
+
+
+def admin(worker=Depends(current_worker)):
+    if not worker["is_admin"]:
+        raise HTTPException(403, "Nur für Admin")
+    return worker
+
+
+# ---------------------------------------------------------------- Modelle
+
+def parse_hhmm(v: str) -> int:
+    try:
+        h, m = v.strip().split(":")
+        h, m = int(h), int(m)
+    except Exception:
+        raise ValueError(f"Zeit '{v}' ungültig (HH:MM)")
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise ValueError(f"Zeit '{v}' ungültig")
+    return h * 60 + m
+
+
+class EntryIn(BaseModel):
+    worker_id: int
+    start: str
+    ende: str
+    pause_min: int = Field(0, ge=0, le=600)
+
+    @field_validator("start", "ende")
+    @classmethod
+    def _zeit(cls, v):
+        mins = parse_hhmm(v)
+        return f"{mins // 60:02d}:{mins % 60:02d}"
+
+    def minutes(self) -> int:
+        dauer = parse_hhmm(self.ende) - parse_hhmm(self.start)
+        if dauer <= 0:
+            raise HTTPException(422, f"Ende ({self.ende}) muss nach Beginn ({self.start}) sein")
+        if self.pause_min >= dauer:
+            raise HTTPException(422, "Pause ist länger als die Arbeitszeit")
+        return dauer - self.pause_min
+
+
+class MaterialIn(BaseModel):
+    artikel: str = Field(..., min_length=1, max_length=200)
+    menge: float = Field(..., ge=0)
+    einheit: str = Field("", max_length=20)
+
+
+class ReportIn(BaseModel):
+    id: str = Field(..., min_length=8, max_length=64)
+    datum: date
+    kunde: str = Field(..., min_length=1, max_length=200)
+    adresse: str = Field("", max_length=300)
+    objekt: str = Field("", max_length=200)
+    arbeiten: str = Field("", max_length=5000)
+    bemerkungen: str = Field("", max_length=3000)
+    eintraege: List[EntryIn] = Field(..., min_length=1)
+    material: List[MaterialIn] = []
+
+
+# ---------------------------------------------------------------- Endpunkte
+
+@app.get("/api/health")
+def health():
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(w=Depends(current_worker)):
+    return {"id": w["id"], "name": w["name"], "is_admin": bool(w["is_admin"])}
+
+
+@app.get("/api/workers")
+def workers(_=Depends(current_worker)):
+    rows = conn.execute("SELECT id, name FROM workers WHERE active = 1 AND listed = 1 ORDER BY name").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/reports")
+def submit_report(rep: ReportIn, w=Depends(current_worker)):
+    with write_lock:
+        # Schon erhalten? (z.B. Handy hat Antwort nicht bekommen und sendet nochmal)
+        old = conn.execute("SELECT nr, author_id FROM reports WHERE id = ?", (rep.id,)).fetchone()
+        if old:
+            if old["author_id"] != w["id"]:
+                raise HTTPException(409, "Rapport-ID schon vergeben")
+            return {"nr": old["nr"], "duplicate": True, "total_minutes": _report_minutes(rep.id)}
+
+        active = {r["id"] for r in conn.execute("SELECT id FROM workers WHERE active = 1 AND listed = 1")}
+        seen = set()
+        calc = []
+        for e in rep.eintraege:
+            if e.worker_id not in active:
+                raise HTTPException(422, f"Mitarbeiter {e.worker_id} unbekannt")
+            if e.worker_id in seen:
+                raise HTTPException(422, "Ein Mitarbeiter ist doppelt im Rapport")
+            seen.add(e.worker_id)
+            calc.append((e, e.minutes()))
+
+        year = rep.datum.year
+        last = conn.execute("SELECT COALESCE(MAX(CAST(substr(nr, 6) AS INTEGER)), 0) FROM reports "
+                            "WHERE nr LIKE ?", (f"{year}-%",)).fetchone()[0]
+        nr = f"{year}-{last + 1:04d}"
+        now = datetime.now().isoformat(timespec="seconds")
+        try:
+            with conn:
+                conn.execute(
+                    "INSERT INTO reports (id, nr, author_id, datum, kunde, adresse, objekt, arbeiten,"
+                    " bemerkungen, material, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (rep.id, nr, w["id"], rep.datum.isoformat(), rep.kunde.strip(), rep.adresse.strip(),
+                     rep.objekt.strip(), rep.arbeiten.strip(), rep.bemerkungen.strip(),
+                     json.dumps([m.model_dump() for m in rep.material], ensure_ascii=False), now))
+                conn.executemany(
+                    "INSERT INTO entries (report_id, worker_id, start, ende, pause_min, minutes)"
+                    " VALUES (?,?,?,?,?,?)",
+                    [(rep.id, e.worker_id, e.start, e.ende, e.pause_min, mins) for e, mins in calc])
+            pdf = export.build_pdf(conn, rep.id)
+            with conn:
+                conn.execute("UPDATE reports SET pdf_path = ? WHERE id = ?", (pdf, rep.id))
+            export.build_excel(conn)
+        except HTTPException:
+            raise
+        except Exception as ex:  # Export kaputt -> Rapport trotzdem behalten, nachher `manage.py rebuild`
+            print(f"[malerrapport] Exportfehler bei {nr}: {ex!r}")
+
+        return {"nr": nr, "duplicate": False, "total_minutes": sum(m for _, m in calc)}
+
+
+def _report_minutes(report_id: str) -> int:
+    return conn.execute("SELECT COALESCE(SUM(minutes),0) FROM entries WHERE report_id = ?",
+                        (report_id,)).fetchone()[0]
+
+
+@app.get("/api/reports/mine")
+def my_reports(limit: int = Query(50, le=200), w=Depends(current_worker)):
+    rows = conn.execute("""
+        SELECT r.id, r.nr, r.datum, r.kunde, r.objekt,
+               (SELECT COALESCE(SUM(minutes),0) FROM entries e WHERE e.report_id = r.id) AS total_minutes
+        FROM reports r WHERE r.author_id = ? ORDER BY r.datum DESC, r.nr DESC LIMIT ?
+    """, (w["id"], limit)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/hours/me")
+def my_hours(month: str = Query(..., pattern=r"^\d{4}-\d{2}$"), w=Depends(current_worker)):
+    row = conn.execute("""
+        SELECT COALESCE(SUM(e.minutes),0) AS minutes, COUNT(DISTINCT r.datum) AS tage
+        FROM entries e JOIN reports r ON r.id = e.report_id
+        WHERE e.worker_id = ? AND substr(r.datum,1,7) = ?
+    """, (w["id"], month)).fetchone()
+    return {"month": month, "minutes": row["minutes"], "tage": row["tage"]}
+
+
+# ---------------------------------------------------------------- PC-Sync (Admin)
+
+@app.get("/api/admin/files")
+def list_files(_=Depends(admin)):
+    out = []
+    for p in sorted(db.OUT_DIR.rglob("*")):
+        if p.is_file() and not p.name.startswith(".tmp_"):
+            out.append({"path": p.relative_to(db.OUT_DIR).as_posix(),
+                        "size": p.stat().st_size,
+                        "sha256": _sha256(p)})
+    return out
+
+
+_hash_cache = {}
+
+
+def _sha256(p: Path) -> str:
+    st = p.stat()
+    key = (str(p), st.st_mtime_ns, st.st_size)
+    if key not in _hash_cache:
+        _hash_cache[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return _hash_cache[key]
+
+
+@app.get("/api/admin/file")
+def get_file(path: str, _=Depends(admin)):
+    target = (db.OUT_DIR / path).resolve()
+    if not target.is_relative_to(db.OUT_DIR) or not target.is_file():
+        raise HTTPException(404, "Datei nicht gefunden")
+    return FileResponse(target)

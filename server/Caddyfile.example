@@ -1,0 +1,8 @@
+# Caddy macht automatisch HTTPS (Let's Encrypt).
+# Router: Port 80 + 443 -> 192.168.1.250 weiterleiten, Domain/DynDNS zeigt auf deine IP.
+rapport.deine-domain.ch {
+    reverse_proxy 127.0.0.1:8410
+    request_body {
+        max_size 2MB
+    }
+}
