@@ -17,6 +17,10 @@ Rapport uf de Baustell im Handy schriibä → bestätigä → landet als PDF + E
 
 ## 1. Server uf em Orange Pi
 
+**Schnäll:** `sudo server/install_pi.sh`. Das macht alles unä automatisch, und nachher gaht `malerrapport add "Name"` zum Mitarbeiter alegä.
+
+Vo Hand:
+
 ```bash
 sudo mkdir -p /opt/malerrapport && sudo chown robin: /opt/malerrapport
 cp -r server /opt/malerrapport/

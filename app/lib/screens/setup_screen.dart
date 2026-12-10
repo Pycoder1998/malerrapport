@@ -14,8 +14,11 @@ class SetupScreen extends StatefulWidget {
 
 class _SetupScreenState extends State<SetupScreen> {
   final _server = TextEditingController(
-    text: Store.i.server.isEmpty ? 'https://' : Store.i.server,
+    text: Store.i.server.isEmpty || Store.i.demo
+        ? kStandardServer
+        : Store.i.server,
   );
+  bool _andererServer = false;
   final _code = TextEditingController();
   bool _busy = false;
   String? _fehler;
@@ -86,18 +89,20 @@ class _SetupScreenState extends State<SetupScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Serveradresse und persönlichen Zugangscode eingeben. '
-                'Beides bekommst du vom Chef.',
+                'Gib deinen persönlichen Zugangscode ein. '
+                'Den bekommst du vom Chef.',
                 style: tt.bodyMedium?.copyWith(color: AppFarben.textLeise),
               ),
               const SizedBox(height: 28),
-              TextField(
-                controller: _server,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                decoration: const InputDecoration(labelText: 'Server'),
-              ),
-              const SizedBox(height: 12),
+              if (_andererServer) ...[
+                TextField(
+                  controller: _server,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  decoration: const InputDecoration(labelText: 'Server'),
+                ),
+                const SizedBox(height: 12),
+              ],
               TextField(
                 controller: _code,
                 autocorrect: false,
@@ -130,6 +135,11 @@ class _SetupScreenState extends State<SetupScreen> {
                     : const Text('Anmelden'),
               ),
               const SizedBox(height: 8),
+              if (!_andererServer)
+                TextButton(
+                  onPressed: () => setState(() => _andererServer = true),
+                  child: const Text('Anderer Server'),
+                ),
               TextButton(
                 onPressed: _busy ? null : _demo,
                 child: const Text('Demo ansehen (ohne Server)'),
