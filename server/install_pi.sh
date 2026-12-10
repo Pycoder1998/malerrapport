@@ -20,7 +20,7 @@ python -c 'import venv' || { echo "Python-venv fehlt"; exit 1; }
 
 echo "== Datei nach $ZIEL"
 mkdir -p "$ZIEL/server" "$ZIEL/data"
-cp "$HIER"/{app.py,db.py,export.py,material.py,manage.py,requirements.txt} "$ZIEL/server/"
+cp "$HIER"/*.py "$HIER"/requirements.txt "$ZIEL/server/"
 rm -rf "$ZIEL/server/web"
 [ -f "$HIER/web/index.html" ] && cp -r "$HIER/web" "$ZIEL/server/web" && echo "   Web-App (iPhone) dabei"
 chown -R "$BENUTZER": "$ZIEL"
