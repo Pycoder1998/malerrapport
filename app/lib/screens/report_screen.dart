@@ -6,7 +6,11 @@ import '../models.dart';
 import '../store.dart';
 import '../widgets.dart';
 import '../api.dart';
+
+import 'package:url_launcher/url_launcher.dart';
+
 import 'baustelle_picker.dart';
+import 'offerte_screen.dart';
 
 const _pausen = [0, 15, 30, 45, 60, 75, 90, 120];
 
@@ -29,12 +33,81 @@ class _ReportScreenState extends State<ReportScreen> {
   List<GeteiltesMaterial>? _geteilt;
   bool _geteiltOffline = false;
 
+  /// Offert-Positionen der gewählten Baustelle.
+  List<Position>? _positionen;
+  bool _hatPdf = false;
+  bool _positionenOffline = false;
+  bool _zeigeErledigte = false;
+
   bool get ro => !r.bearbeitbar;
 
   @override
   void initState() {
     super.initState();
     _geteiltLaden();
+    _positionenLaden();
+  }
+
+  Future<void> _positionenLaden() async {
+    final id = r.baustelleId;
+    if (id == null) return;
+    try {
+      final res = await store.api.positionen(id);
+      if (!mounted) return;
+      setState(() {
+        _positionen = res.positionen;
+        _hatPdf = res.hatPdf;
+        _positionenOffline = false;
+        // Positionen, die inzwischen jemand anders erledigt hat, nicht nochmal melden
+        if (!ro) {
+          final offen = {
+            for (final p in res.positionen)
+              if (!p.erledigt) p.id,
+          };
+          r.erledigt.removeWhere((pid) => !offen.contains(pid));
+        }
+      });
+    } on ApiException {
+      if (mounted) setState(() => _positionenOffline = true);
+    }
+  }
+
+  Future<void> _offerteAnsehen() async {
+    try {
+      final url = await store.api.offerteLink(r.baustelleId!);
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    } on ApiException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    }
+  }
+
+  Future<void> _offerteVerwalten() async {
+    final ok = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => OfferteScreen(
+          baustelle: Baustelle(r.baustelleId!, r.kunde, r.adresse, r.objekt),
+        ),
+      ),
+    );
+    if (ok == true) _positionenLaden();
+  }
+
+  void _regieHinzu() {
+    if (r.eintraege.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Zuerst die Arbeitszeit eintragen')),
+      );
+      return;
+    }
+    final e = r.eintraege.first;
+    _changed(
+      () => r.regie.add(
+        RegieEintrag(workerId: e.workerId, workerName: e.workerName),
+      ),
+    );
   }
 
   Future<void> _geteiltLaden() async {
@@ -66,8 +139,11 @@ class _ReportScreenState extends State<ReportScreen> {
       r.adresse = b.adresse;
       r.objekt = b.objekt;
       _geteilt = null;
+      _positionen = null;
+      r.erledigt.clear();
     });
     _geteiltLaden();
+    _positionenLaden();
   }
 
   void _mitbenutzen(GeteiltesMaterial g) {
@@ -240,6 +316,20 @@ class _ReportScreenState extends State<ReportScreen> {
                 ),
               ],
             ),
+            if (r.regie.isNotEmpty)
+              Row(
+                children: [
+                  const Expanded(child: Text('davon Regie')),
+                  Text('${fmtStunden(r.regieMinutes)} h'),
+                ],
+              ),
+            if (r.erledigt.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '${r.erledigt.length} Offert-Position${r.erledigt.length == 1 ? '' : 'en'} als erledigt gemeldet',
+                ),
+              ),
             const SizedBox(height: 12),
             const Text(
               'Danach kann der Rapport nicht mehr geändert werden.',
@@ -576,6 +666,295 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
+  Widget _regieSchalter(MaterialPos m) => Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: FilterChip(
+      label: const Text('Regie'),
+      selected: m.regie,
+      showCheckmark: true,
+      onSelected: ro ? null : (v) => _changed(() => m.regie = v),
+    ),
+  );
+
+  List<Widget> _offerteBlock() {
+    final tt = const TextStyle(color: AppFarben.textLeise, fontSize: 13);
+    final knoepfe = Wrap(
+      spacing: 4,
+      children: [
+        if (_hatPdf)
+          TextButton.icon(
+            onPressed: _offerteAnsehen,
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
+            label: const Text('Offerte ansehen'),
+          ),
+        if (store.me?.admin ?? false)
+          TextButton.icon(
+            onPressed: _offerteVerwalten,
+            icon: const Icon(Icons.edit_note, size: 20),
+            label: Text(
+              _positionen?.isEmpty ?? true
+                  ? 'Offerte hinterlegen'
+                  : 'Offerte bearbeiten',
+            ),
+          ),
+      ],
+    );
+    if (_positionenOffline) {
+      return [
+        Text(
+          'Offline – die Offerte wird geladen, sobald Internet da ist.',
+          style: tt,
+        ),
+      ];
+    }
+    final pos = _positionen;
+    if (pos == null) return [Text('Offerte wird geladen …', style: tt)];
+    if (pos.isEmpty) {
+      return [
+        Text('Für diese Baustelle ist keine Offerte hinterlegt.', style: tt),
+        knoepfe,
+      ];
+    }
+    final offen = pos.where((p) => !p.erledigt).toList();
+    final fertig = pos.where((p) => p.erledigt).toList();
+    // Gesendeter Rapport: nur zeigen, was mit diesem Rapport erledigt wurde
+    if (ro) {
+      final hier = pos.where((p) => r.erledigt.contains(p.id)).toList();
+      return [
+        if (hier.isEmpty)
+          Text('Keine Offert-Positionen als erledigt gemeldet.', style: tt),
+        for (final p in hier) _positionZeile(p, gemeldet: true),
+        knoepfe,
+      ];
+    }
+    return [
+      Text(
+        offen.isEmpty
+            ? 'Alle ${pos.length} Positionen sind erledigt.'
+            : 'Hake ab, was mit diesem Rapport fertig wird. '
+                  '${fertig.length} von ${pos.length} schon erledigt.',
+        style: tt,
+      ),
+      const SizedBox(height: 4),
+      for (final p in offen) _positionZeile(p),
+      if (fertig.isNotEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => setState(() => _zeigeErledigte = !_zeigeErledigte),
+            child: Text(
+              _zeigeErledigte
+                  ? 'Erledigte ausblenden'
+                  : '${fertig.length} erledigte anzeigen',
+            ),
+          ),
+        ),
+      if (_zeigeErledigte)
+        for (final p in fertig) _positionZeile(p),
+      knoepfe,
+    ];
+  }
+
+  Widget _positionZeile(Position p, {bool gemeldet = false}) {
+    final abgehakt = r.erledigt.contains(p.id);
+    final schonFertig = p.erledigt && !abgehakt;
+    final details = [
+      if (p.mengeText.isNotEmpty) p.mengeText,
+      if (schonFertig)
+        'erledigt ${_kurzDatum(p.erledigtAm!)}${p.erledigtVon != null ? ' · ${p.erledigtVon}' : ''}',
+    ].join(' · ');
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: ro || schonFertig
+          ? null
+          : () => _changed(
+              () => abgehakt ? r.erledigt.remove(p.id) : r.erledigt.add(p.id),
+            ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              abgehakt || gemeldet || schonFertig
+                  ? Icons.check_box
+                  : Icons.check_box_outline_blank,
+              color: schonFertig
+                  ? AppFarben.ok.withValues(alpha: 0.6)
+                  : (abgehakt || gemeldet
+                        ? AppFarben.akzent
+                        : AppFarben.textLeise),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    p.nr.isEmpty ? p.text : '${p.nr}  ${p.text}',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w500,
+                      color: schonFertig ? AppFarben.textLeise : AppFarben.text,
+                    ),
+                  ),
+                  if (details.isNotEmpty)
+                    Text(
+                      details,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: schonFertig ? AppFarben.ok : AppFarben.textLeise,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _regieBlock() {
+    final teile = <Widget>[
+      const Text(
+        'Arbeiten, die nicht in der Offerte sind – werden nach Aufwand verrechnet. '
+        'Die Stunden gehören zur Arbeitszeit oben.',
+        style: TextStyle(color: AppFarben.textLeise, fontSize: 13),
+      ),
+      const SizedBox(height: 10),
+    ];
+    for (var i = 0; i < r.regie.length; i++) {
+      if (i > 0) {
+        teile.add(
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Divider(),
+          ),
+        );
+      }
+      teile.add(_regieKarte(r.regie[i]));
+    }
+    if (r.regie.isNotEmpty) {
+      teile.add(
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            'Total Regie ${fmtStunden(r.regieMinutes)} h',
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+    }
+    if (!ro) teile.add(_plusKnopf('Regiearbeit hinzufügen', _regieHinzu));
+    return teile;
+  }
+
+  Widget _regieKarte(RegieEintrag rg) {
+    final leute = [
+      for (final e in r.eintraege) Worker(e.workerId, e.workerName),
+      if (!r.eintraege.any((e) => e.workerId == rg.workerId))
+        Worker(rg.workerId, rg.workerName),
+    ];
+    return Column(
+      key: ObjectKey(rg),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MitLabel(
+          'Was wurde gemacht',
+          TextFormField(
+            initialValue: rg.beschreibung,
+            readOnly: ro,
+            minLines: 1,
+            maxLines: null,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              hintText: 'z.B. zusätzliche Risse im Gang gespachtelt',
+            ),
+            onChanged: (v) {
+              rg.beschreibung = v;
+              _dirty = true;
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: MitLabel(
+                'Wer',
+                InputDecorator(
+                  decoration: const InputDecoration(
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<int>(
+                      value: rg.workerId,
+                      isExpanded: true,
+                      items: [
+                        for (final w in leute)
+                          DropdownMenuItem(value: w.id, child: Text(w.name)),
+                      ],
+                      onChanged: ro
+                          ? null
+                          : (id) => _changed(() {
+                              final w = leute.firstWhere((w) => w.id == id);
+                              rg.workerId = w.id;
+                              rg.workerName = w.name;
+                            }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 104,
+              child: MitLabel(
+                'Stunden',
+                TextFormField(
+                  initialValue: rg.minuten == 0
+                      ? ''
+                      : fmtMenge(rg.minuten / 60),
+                  readOnly: ro,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                  ],
+                  decoration: const InputDecoration(hintText: '1.5'),
+                  onChanged: (v) => _changed(() {
+                    final h = double.tryParse(v.replaceAll(',', '.')) ?? 0;
+                    rg.minuten = (h * 60).round();
+                  }),
+                ),
+              ),
+            ),
+            if (!ro)
+              IconButton(
+                icon: const Icon(Icons.close, size: 20),
+                color: AppFarben.textLeise,
+                tooltip: 'Entfernen',
+                onPressed: () => _changed(() => r.regie.remove(rg)),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _kurzDatum(String iso) {
+    final d = DateTime.tryParse(iso);
+    return d == null
+        ? iso
+        : '${d.day.toString().padLeft(2, '0')}.${d.month.toString().padLeft(2, '0')}.';
+  }
+
   /// Eigenes Material: Artikel oben, Menge + Einheit darunter.
   Widget _materialZeile(MaterialPos m) {
     if (m.mitbenutzt) return _gemeinsamZeile(m);
@@ -627,7 +1006,8 @@ class _ReportScreenState extends State<ReportScreen> {
                   ),
                 ),
               ),
-              if (!ro) const SizedBox(width: 48),
+              const SizedBox(width: 8),
+              _regieSchalter(m),
             ],
           ),
         ],
@@ -761,6 +1141,8 @@ class _ReportScreenState extends State<ReportScreen> {
               ),
             ],
           ),
+          if (r.baustelleId != null)
+            _Sektion(titel: 'Arbeiten laut Offerte', children: _offerteBlock()),
           _Sektion(
             titel: 'Arbeitszeit',
             children: [
@@ -771,6 +1153,8 @@ class _ReportScreenState extends State<ReportScreen> {
               ],
             ],
           ),
+          if (!ro || r.regie.isNotEmpty)
+            _Sektion(titel: 'Regiearbeiten', children: _regieBlock()),
           _Sektion(
             titel: 'Material',
             children: [

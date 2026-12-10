@@ -88,6 +88,14 @@ flutter build ipa                     # iOS, nur uf em Mac mit Xcode + Apple-Dev
 - Im Excel git's s'Blatt **«Material pro Baustelle»**: jedä Artikel pro Baustell und Tag nur eimal zellt. Händ zwei dä gliich Artikel beidi sälber iitreit, isch d'Ziilä gälb markiert («möglicherweise doppelt erfasst»).
 - `manage.py baustellen` zeigt alli offene Baustellä, `manage.py baustelle-aus ID` schliesst eini ab.
 
+## Offerte und Regie
+
+- **Offerte:** Urs (Admin) öffnet en Rapport mit dä Baustell und tippt «Offerte hinterlegen». Det ladt er s'PDF hoch. D'App list d'Positionä druus und zeigt si zum Kontrolliere. Was nöd stimmt, cha er korrigierä, löschä oder dezuä tuä, und denn «Speichern».
+- D'Arbeiter gsehnd im Rapport **«Arbeiten laut Offerte»** und häkläd ab, was mit dem Rapport fertig wird. Erledigti Positionä bliibed erledigt, au wänn d'Offerte nomal gspeicheret wird. «Offerte ansehen» macht s'PDF uf.
+- **Regiearbeiten:** Eigene Teil im Rapport für Arbet, wo nöd i dä Offerte staht: was, wer, wiä viel Stundä. D'Regiestundä ghöred zur Arbetsziit und chönd nöd länger si. Material cha mit «Regie» markiert werdä.
+- Im PDF chömed «Erledigt laut Offerte» und «Regiearbeiten» als eigeti Teil. Im Excel git's d'Blätter **«Regie»** und **«Offert-Positionen»** (grüen = erledigt).
+- nginx: Für PDF-Uploads muäss `client_max_body_size` im `rapport-location.conf` uf `25m`.
+
 ## Web-App fürs iPhone
 
 GitHub baut bi jedere App-Änderig au d'Web-App und leit si i `server/web/`. Dä Server liferet si under **`https://cipher-messenger.ch:8443/rapport/app/`** us. Alles (Grafik-Engine, Schrift) chunnt vom eigenä Server, nüt vo Google.

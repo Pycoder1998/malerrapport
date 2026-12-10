@@ -27,6 +27,50 @@ class Store {
   /// Nur Demo: Rapporte der anderen (erscheinen nicht in der eigenen Liste,
   /// liefern aber das "schon erfasste" Material).
   List<Rapport> demoAndere = [];
+
+  /// Nur Demo: Offert-Positionen pro Baustelle.
+  Map<int, List<Position>> demoPositionen = {};
+
+  void demoPositionenSetzen(int baustelleId, List<Position> liste) {
+    final alt = {
+      for (final p in demoPositionen[baustelleId] ?? <Position>[])
+        '${p.nr}|${p.text}': p,
+    };
+    var id = 1000;
+    demoPositionen[baustelleId] = [
+      for (final p in liste)
+        Position(
+          id: alt['${p.nr}|${p.text}']?.id ?? id++,
+          nr: p.nr,
+          text: p.text,
+          menge: p.menge,
+          einheit: p.einheit,
+          erledigtAm: alt['${p.nr}|${p.text}']?.erledigtAm,
+          erledigtVon: alt['${p.nr}|${p.text}']?.erledigtVon,
+        ),
+    ];
+  }
+
+  /// Nur Demo: Positionen eines gesendeten Rapports als erledigt markieren.
+  void demoErledigen(Rapport r) {
+    final liste = demoPositionen[r.baustelleId];
+    if (liste == null) return;
+    demoPositionen[r.baustelleId!] = [
+      for (final p in liste)
+        r.erledigt.contains(p.id) && !p.erledigt
+            ? Position(
+                id: p.id,
+                nr: p.nr,
+                text: p.text,
+                menge: p.menge,
+                einheit: p.einheit,
+                erledigtAm: isoDatum(r.datum),
+                erledigtVon: me?.name,
+              )
+            : p,
+    ];
+  }
+
   bool _sending = false;
 
   static const demoServer = 'demo';
@@ -113,6 +157,54 @@ class Store {
       'Schulhaus Brüel',
     );
     baustellen = [kaelin, kloster, gemeinde];
+    demoPositionen = {
+      kaelin.id: [
+        Position(
+          id: 1,
+          nr: '1.1',
+          text: 'Boden und Möbel abdecken, Fenster abkleben',
+          menge: 1,
+          einheit: 'Pausch',
+          erledigtAm: isoDatum(tag(0)),
+          erledigtVon: 'Hans Muster',
+        ),
+        Position(
+          id: 2,
+          nr: '1.2',
+          text: 'Risse ausfräsen und spachteln, Spachtelstellen schleifen',
+          menge: 12,
+          einheit: 'm',
+        ),
+        Position(
+          id: 3,
+          nr: '2.1',
+          text: 'Wände Wohnzimmer, Dispersion weiss matt, 2 Anstriche',
+          menge: 86.5,
+          einheit: 'm2',
+        ),
+        Position(
+          id: 4,
+          nr: '2.2',
+          text: 'Decke Wohnzimmer, Dispersion 2×',
+          menge: 32,
+          einheit: 'm2',
+        ),
+        Position(
+          id: 5,
+          nr: '3.1',
+          text: 'Wände Gang, Dispersion weiss matt, 2 Anstriche',
+          menge: 41,
+          einheit: 'm2',
+        ),
+        Position(
+          id: 6,
+          nr: '4.1',
+          text: 'Türrahmen schleifen und lackieren',
+          menge: 4,
+          einheit: 'Stk',
+        ),
+      ],
+    };
     await _baustellenSpeichern();
 
     Rapport auf(
@@ -224,6 +316,7 @@ class Store {
       rapporte = [];
       baustellen = [];
       demoAndere = [];
+      demoPositionen = {};
       await _p.remove('demo_andere');
       await _persist();
       await _baustellenSpeichern();

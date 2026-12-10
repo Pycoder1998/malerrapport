@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -65,7 +66,7 @@ class Api {
   bool get demo => server == Store.demoServer;
 
   static const demoWorkers = [
-    Worker(1, 'Robin'),
+    Worker(1, 'Robin', admin: true),
     Worker(2, 'Hans Muster'),
     Worker(3, 'Peter Kälin'),
   ];
@@ -97,6 +98,7 @@ class Api {
             ...Store.i.rapporte,
           ].where((x) => x.nr != null).length +
           1;
+      Store.i.demoErledigen(r);
       return '${r.datum.year}-${n.toString().padLeft(4, '0')}';
     }
     final j = await _send(
@@ -217,5 +219,81 @@ class Api {
     return j
         .map((e) => GeteiltesMaterial.fromJson(e as Map<String, dynamic>))
         .toList();
+  }
+
+  // ------------------------------------------------------------ Offerte
+
+  Future<({bool hatPdf, List<Position> positionen})> positionen(
+    int baustelleId,
+  ) async {
+    if (demo) {
+      return (
+        hatPdf: false,
+        positionen: Store.i.demoPositionen[baustelleId] ?? <Position>[],
+      );
+    }
+    final j = await _send(
+      () => http.get(
+        _u('/api/baustellen/$baustelleId/positionen'),
+        headers: _headers,
+      ),
+    ) as Map<String, dynamic>;
+    return (
+      hatPdf: (j['hat_pdf'] ?? false) as bool,
+      positionen: (j['positionen'] as List)
+          .map((e) => Position.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+
+  /// PDF hochladen. Gibt die herausgelesenen Positionen als Vorschlag zurück.
+  Future<List<Position>> offerteHochladen(
+    int baustelleId,
+    Uint8List pdf,
+  ) async {
+    if (demo) {
+      throw ApiException('Im Demo kann keine Offerte hochgeladen werden.');
+    }
+    final j = await _send(
+      () => http.post(
+        _u('/api/baustellen/$baustelleId/offerte'),
+        headers: {..._headers, 'Content-Type': 'application/pdf'},
+        body: pdf,
+      ),
+    ) as Map<String, dynamic>;
+    return (j['vorschlag'] as List)
+        .map((e) => Position.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<Position>> positionenSpeichern(
+    int baustelleId,
+    List<Position> liste,
+  ) async {
+    if (demo) {
+      Store.i.demoPositionenSetzen(baustelleId, liste);
+      return Store.i.demoPositionen[baustelleId]!;
+    }
+    final j = await _send(
+      () => http.put(
+        _u('/api/baustellen/$baustelleId/positionen'),
+        headers: _headers,
+        body: jsonEncode(liste.map((p) => p.toApiJson()).toList()),
+      ),
+    ) as Map<String, dynamic>;
+    return (j['positionen'] as List)
+        .map((e) => Position.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  /// Kurzlebiger Link zum Offerte-PDF (öffnet im Browser/PDF-Viewer).
+  Future<Uri> offerteLink(int baustelleId) async {
+    final j = await _send(
+      () => http.get(
+        _u('/api/baustellen/$baustelleId/offerte-link'),
+        headers: _headers,
+      ),
+    ) as Map<String, dynamic>;
+    return Uri.parse('$server${j['pfad']}');
   }
 }

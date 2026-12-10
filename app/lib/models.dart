@@ -29,11 +29,95 @@ String isoDatum(DateTime d) =>
 class Worker {
   final int id;
   final String name;
-  const Worker(this.id, this.name);
 
-  factory Worker.fromJson(Map<String, dynamic> j) =>
-      Worker(j['id'] as int, j['name'] as String);
-  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+  /// Chef/Büro: darf Offerten hochladen und Positionen bearbeiten.
+  final bool admin;
+  const Worker(this.id, this.name, {this.admin = false});
+
+  factory Worker.fromJson(Map<String, dynamic> j) => Worker(
+    j['id'] as int,
+    j['name'] as String,
+    admin: (j['is_admin'] ?? false) as bool,
+  );
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'is_admin': admin};
+}
+
+/// Regiearbeit: nicht in der Offerte, wird nach Aufwand abgerechnet.
+class RegieEintrag {
+  String beschreibung;
+  int workerId;
+  String workerName;
+  int minuten;
+
+  RegieEintrag({
+    this.beschreibung = '',
+    required this.workerId,
+    required this.workerName,
+    this.minuten = 0,
+  });
+
+  factory RegieEintrag.fromJson(Map<String, dynamic> j) => RegieEintrag(
+    beschreibung: j['beschreibung'] as String,
+    workerId: j['worker_id'] as int,
+    workerName: (j['worker_name'] ?? '') as String,
+    minuten: j['minuten'] as int,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'beschreibung': beschreibung,
+    'worker_id': workerId,
+    'worker_name': workerName,
+    'minuten': minuten,
+  };
+
+  Map<String, dynamic> toApiJson() => {
+    'beschreibung': beschreibung.trim(),
+    'worker_id': workerId,
+    'minuten': minuten,
+  };
+}
+
+/// Position aus der Offerte einer Baustelle.
+class Position {
+  final int id; // 0 = noch nicht gespeichert (Vorschlag)
+  String nr;
+  String text;
+  double? menge;
+  String einheit;
+  final String? erledigtAm;
+  final String? erledigtVon;
+
+  Position({
+    this.id = 0,
+    this.nr = '',
+    this.text = '',
+    this.menge,
+    this.einheit = '',
+    this.erledigtAm,
+    this.erledigtVon,
+  });
+
+  bool get erledigt => erledigtAm != null;
+
+  String get mengeText =>
+      menge == null ? einheit : '${fmtMenge(menge!)} $einheit'.trim();
+
+  factory Position.fromJson(Map<String, dynamic> j) => Position(
+    id: (j['id'] ?? 0) as int,
+    nr: (j['nr'] ?? '') as String,
+    text: (j['text'] ?? '') as String,
+    menge: (j['menge'] as num?)?.toDouble(),
+    einheit: (j['einheit'] ?? '') as String,
+    erledigtAm: j['erledigt_am'] as String?,
+    erledigtVon: j['erledigt_von'] as String?,
+  );
+
+  Map<String, dynamic> toApiJson() => {
+    'nr': nr.trim(),
+    'text': text.trim(),
+    'menge': menge,
+    'einheit': einheit.trim(),
+  };
 }
 
 class ZeitEintrag {
@@ -102,11 +186,15 @@ class MaterialPos {
   /// [menge] ist dann nur die zusätzliche Menge (oft 0).
   bool mitbenutzt;
 
+  /// true = Material für eine Regiearbeit (separat abgerechnet).
+  bool regie;
+
   MaterialPos({
     this.artikel = '',
     this.menge = 0,
     this.einheit = '',
     this.mitbenutzt = false,
+    this.regie = false,
   });
 
   String get schluessel => '${normText(artikel)}|${normText(einheit)}';
@@ -116,6 +204,7 @@ class MaterialPos {
     menge: (j['menge'] as num).toDouble(),
     einheit: (j['einheit'] ?? '') as String,
     mitbenutzt: (j['mitbenutzt'] ?? false) as bool,
+    regie: (j['regie'] ?? false) as bool,
   );
 
   Map<String, dynamic> toJson() => {
@@ -123,6 +212,7 @@ class MaterialPos {
     'menge': menge,
     'einheit': einheit,
     'mitbenutzt': mitbenutzt,
+    'regie': regie,
   };
 }
 
@@ -180,6 +270,10 @@ class Rapport {
   String bemerkungen;
   List<ZeitEintrag> eintraege;
   List<MaterialPos> material;
+  List<RegieEintrag> regie;
+
+  /// IDs der Offert-Positionen, die mit diesem Rapport fertig werden.
+  List<int> erledigt;
   RapportStatus status;
   String? nr; // vom Server vergeben
   String? fehler; // letzte Fehlermeldung vom Server
@@ -196,6 +290,8 @@ class Rapport {
     this.bemerkungen = '',
     List<ZeitEintrag>? eintraege,
     List<MaterialPos>? material,
+    List<RegieEintrag>? regie,
+    List<int>? erledigt,
     this.status = RapportStatus.entwurf,
     this.nr,
     this.fehler,
@@ -204,9 +300,13 @@ class Rapport {
        datum = datum ?? DateTime.now(),
        eintraege = eintraege ?? [],
        material = material ?? [],
+       regie = regie ?? [],
+       erledigt = erledigt ?? [],
        geaendert = geaendert ?? DateTime.now();
 
   int get totalMinutes => eintraege.fold(0, (sum, e) => sum + (e.minutes ?? 0));
+
+  int get regieMinutes => regie.fold(0, (sum, e) => sum + e.minuten);
 
   bool get bearbeitbar => status == RapportStatus.entwurf;
 
@@ -227,6 +327,25 @@ class Rapport {
     for (final m in material) {
       if (m.artikel.trim().isEmpty) p.add('Material ohne Bezeichnung');
     }
+    final arbeit = {for (final e in eintraege) e.workerId: e.minutes ?? 0};
+    final regieProPerson = <int, int>{};
+    for (final rg in regie) {
+      if (rg.beschreibung.trim().isEmpty) {
+        p.add('Regiearbeit ohne Beschreibung');
+      }
+      if (rg.minuten <= 0) p.add('Regiearbeit ohne Stunden');
+      if (!arbeit.containsKey(rg.workerId)) {
+        p.add('Regie von ${rg.workerName}: hat keine Arbeitszeit im Rapport');
+      }
+      regieProPerson[rg.workerId] =
+          (regieProPerson[rg.workerId] ?? 0) + rg.minuten;
+    }
+    regieProPerson.forEach((wid, mins) {
+      if (arbeit.containsKey(wid) && mins > arbeit[wid]!) {
+        final name = eintraege.firstWhere((e) => e.workerId == wid).workerName;
+        p.add('Regie von $name ist länger als die Arbeitszeit');
+      }
+    });
     return p;
   }
 
@@ -245,6 +364,10 @@ class Rapport {
     material: (j['material'] as List)
         .map((e) => MaterialPos.fromJson(e as Map<String, dynamic>))
         .toList(),
+    regie: ((j['regie'] ?? []) as List)
+        .map((e) => RegieEintrag.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    erledigt: ((j['erledigt'] ?? []) as List).cast<int>(),
     status: RapportStatus.values.byName(j['status'] as String),
     nr: j['nr'] as String?,
     fehler: j['fehler'] as String?,
@@ -262,6 +385,8 @@ class Rapport {
     'bemerkungen': bemerkungen,
     'eintraege': eintraege.map((e) => e.toJson()).toList(),
     'material': material.map((m) => m.toJson()).toList(),
+    'regie': regie.map((r) => r.toJson()).toList(),
+    'erledigt': erledigt,
     'status': status.name,
     'nr': nr,
     'fehler': fehler,
@@ -279,5 +404,7 @@ class Rapport {
     'bemerkungen': bemerkungen.trim(),
     'eintraege': eintraege.map((e) => e.toApiJson()).toList(),
     'material': material.map((m) => m.toJson()).toList(),
+    'regie': regie.map((r) => r.toApiJson()).toList(),
+    'erledigt': erledigt,
   };
 }

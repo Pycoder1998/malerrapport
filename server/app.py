@@ -9,7 +9,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 import db
 import export
 import material as mat
+import offerte
 
 app = FastAPI(title="Malerrapport", version="1.0")
 conn = db.connect()
@@ -83,6 +84,14 @@ class MaterialIn(BaseModel):
     # True = Material, das ein anderer auf dieser Baustelle schon erfasst hat;
     # menge ist dann nur die zusätzliche Menge (oft 0)
     mitbenutzt: bool = False
+    # True = Material für Regiearbeit (wird separat abgerechnet)
+    regie: bool = False
+
+
+class RegieIn(BaseModel):
+    beschreibung: str = Field(..., min_length=1, max_length=500)
+    worker_id: int
+    minuten: int = Field(..., gt=0, le=24 * 60)
 
 
 class ReportIn(BaseModel):
@@ -96,6 +105,15 @@ class ReportIn(BaseModel):
     bemerkungen: str = Field("", max_length=3000)
     eintraege: List[EntryIn] = Field(..., min_length=1)
     material: List[MaterialIn] = []
+    regie: List[RegieIn] = []
+    erledigt: List[int] = []   # IDs der Offert-Positionen, die mit diesem Rapport fertig sind
+
+
+class PositionIn(BaseModel):
+    nr: str = Field("", max_length=30)
+    text: str = Field(..., min_length=1, max_length=1000)
+    menge: Optional[float] = None
+    einheit: str = Field("", max_length=20)
 
 
 class BaustelleIn(BaseModel):
@@ -143,6 +161,20 @@ def submit_report(rep: ReportIn, w=Depends(current_worker)):
             seen.add(e.worker_id)
             calc.append((e, e.minutes()))
 
+        # Regie: nur Leute aus der Arbeitszeit, und nicht mehr Regie als gearbeitet
+        namen = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM workers")}
+        arbeit = {e.worker_id: mins for e, mins in calc}
+        regie_summe = {}
+        for rg in rep.regie:
+            if rg.worker_id not in arbeit:
+                raise HTTPException(422, "Regiearbeit für jemanden ohne Arbeitszeit im Rapport")
+            regie_summe[rg.worker_id] = regie_summe.get(rg.worker_id, 0) + rg.minuten
+        for wid, mins in regie_summe.items():
+            if mins > arbeit[wid]:
+                raise HTTPException(422, f"Regie von {namen.get(wid, '?')} ist länger als die Arbeitszeit")
+        regie_json = json.dumps([{**rg.model_dump(), "worker_name": namen.get(rg.worker_id, "")}
+                                 for rg in rep.regie], ensure_ascii=False)
+
         if rep.baustelle_id is not None:
             b = conn.execute("SELECT * FROM baustellen WHERE id = ?", (rep.baustelle_id,)).fetchone()
             if not b:
@@ -159,15 +191,22 @@ def submit_report(rep: ReportIn, w=Depends(current_worker)):
             with conn:
                 conn.execute(
                     "INSERT INTO reports (id, nr, author_id, datum, kunde, adresse, objekt, arbeiten,"
-                    " bemerkungen, material, created_at, baustelle_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    " bemerkungen, material, created_at, baustelle_id, regie)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (rep.id, nr, w["id"], rep.datum.isoformat(), rep.kunde.strip(), rep.adresse.strip(),
                      rep.objekt.strip(), rep.arbeiten.strip(), rep.bemerkungen.strip(),
                      json.dumps([m.model_dump() for m in rep.material], ensure_ascii=False), now,
-                     rep.baustelle_id))
+                     rep.baustelle_id, regie_json))
                 conn.executemany(
                     "INSERT INTO entries (report_id, worker_id, start, ende, pause_min, minutes)"
                     " VALUES (?,?,?,?,?,?)",
                     [(rep.id, e.worker_id, e.start, e.ende, e.pause_min, mins) for e, mins in calc])
+                if rep.erledigt and rep.baustelle_id is not None:
+                    conn.executemany(
+                        "UPDATE positionen SET erledigt_am = ?, erledigt_von = ?, erledigt_rapport = ?"
+                        " WHERE id = ? AND baustelle_id = ? AND erledigt_am IS NULL",
+                        [(rep.datum.isoformat(), w["id"], rep.id, pid, rep.baustelle_id)
+                         for pid in rep.erledigt])
             pdf = export.build_pdf(conn, rep.id)
             with conn:
                 conn.execute("UPDATE reports SET pdf_path = ? WHERE id = ?", (pdf, rep.id))
@@ -210,8 +249,11 @@ def my_hours(month: str = Query(..., pattern=r"^\d{4}-\d{2}$"), w=Depends(curren
 @app.get("/api/baustellen")
 def baustellen(_=Depends(current_worker)):
     rows = conn.execute("""
-        SELECT b.id, b.kunde, b.adresse, b.objekt,
-               (SELECT MAX(datum) FROM reports r WHERE r.baustelle_id = b.id) AS zuletzt
+        SELECT b.id, b.kunde, b.adresse, b.objekt, b.offerte_am,
+               (SELECT MAX(datum) FROM reports r WHERE r.baustelle_id = b.id) AS zuletzt,
+               (SELECT COUNT(*) FROM positionen p WHERE p.baustelle_id = b.id) AS positionen,
+               (SELECT COUNT(*) FROM positionen p WHERE p.baustelle_id = b.id
+                                                    AND p.erledigt_am IS NOT NULL) AS erledigt
         FROM baustellen b WHERE b.aktiv = 1
         ORDER BY COALESCE(zuletzt, b.created_at) DESC
     """).fetchall()
@@ -250,6 +292,89 @@ def baustelle_material(baustelle_id: int, datum: date, ohne_rapport: str = "",
                                              if n not in artikel["erfasst_von"]],
         })
     return sorted(out, key=lambda a: mat.norm(a["artikel"]))
+
+
+# ---------------------------------------------------------------- Offerte + Positionen
+
+def _baustelle(baustelle_id: int):
+    b = conn.execute("SELECT * FROM baustellen WHERE id = ?", (baustelle_id,)).fetchone()
+    if not b:
+        raise HTTPException(404, "Baustelle nicht gefunden")
+    return b
+
+
+@app.get("/api/baustellen/{baustelle_id}/positionen")
+def positionen(baustelle_id: int, _=Depends(current_worker)):
+    b = _baustelle(baustelle_id)
+    rows = conn.execute("""
+        SELECT p.id, p.nr, p.text, p.menge, p.einheit, p.erledigt_am, w.name AS erledigt_von
+        FROM positionen p LEFT JOIN workers w ON w.id = p.erledigt_von
+        WHERE p.baustelle_id = ? ORDER BY p.sort, p.id
+    """, (baustelle_id,)).fetchall()
+    return {"hat_pdf": offerte.pdf_pfad(baustelle_id).exists(), "offerte_am": b["offerte_am"],
+            "positionen": [dict(r) for r in rows]}
+
+
+@app.post("/api/baustellen/{baustelle_id}/offerte")
+async def offerte_hochladen(baustelle_id: int, request: Request, _=Depends(admin)):
+    """PDF speichern und Positionen als Vorschlag zurückgeben (noch nicht gespeichert)."""
+    _baustelle(baustelle_id)
+    daten = await request.body()
+    if len(daten) > 25 * 1024 * 1024:
+        raise HTTPException(413, "PDF ist zu gross (max. 25 MB)")
+    if not daten.startswith(b"%PDF"):
+        raise HTTPException(422, "Das ist kein PDF")
+    offerte.OFFERTEN_DIR.mkdir(parents=True, exist_ok=True)
+    ziel = offerte.pdf_pfad(baustelle_id)
+    tmp = ziel.with_suffix(".tmp")
+    tmp.write_bytes(daten)
+    tmp.replace(ziel)
+    with write_lock, conn:
+        conn.execute("UPDATE baustellen SET offerte_am = ? WHERE id = ?",
+                     (datetime.now().isoformat(timespec="seconds"), baustelle_id))
+    try:
+        vorschlag = offerte.positionen_lesen(ziel)
+    except Exception as ex:
+        print(f"[malerrapport] Offerte lesen fehlgeschlagen: {ex!r}")
+        vorschlag = []
+    return {"vorschlag": vorschlag}
+
+
+@app.put("/api/baustellen/{baustelle_id}/positionen")
+def positionen_speichern(baustelle_id: int, liste: List[PositionIn], _=Depends(admin)):
+    """Positionen ersetzen. Schon erledigte bleiben erledigt (gleiche Nr. + Text)."""
+    _baustelle(baustelle_id)
+    with write_lock:
+        alt = {(mat.norm(r["nr"]), mat.norm(r["text"])): r
+               for r in conn.execute("SELECT * FROM positionen WHERE baustelle_id = ?", (baustelle_id,))}
+        with conn:
+            conn.execute("DELETE FROM positionen WHERE baustelle_id = ?", (baustelle_id,))
+            for i, p in enumerate(liste):
+                a = alt.get((mat.norm(p.nr), mat.norm(p.text)))
+                conn.execute(
+                    "INSERT INTO positionen (baustelle_id, sort, nr, text, menge, einheit,"
+                    " erledigt_am, erledigt_von, erledigt_rapport) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (baustelle_id, i, p.nr.strip(), p.text.strip(), p.menge, p.einheit.strip(),
+                     a["erledigt_am"] if a else None, a["erledigt_von"] if a else None,
+                     a["erledigt_rapport"] if a else None))
+        export.build_excel(conn)
+    return positionen(baustelle_id)
+
+
+@app.get("/api/baustellen/{baustelle_id}/offerte-link")
+def offerte_link(baustelle_id: int, _=Depends(current_worker)):
+    if not offerte.pdf_pfad(baustelle_id).exists():
+        raise HTTPException(404, "Keine Offerte hochgeladen")
+    return {"pfad": f"/api/offerte/{baustelle_id}.pdf?t={offerte.link_token(baustelle_id)}"}
+
+
+@app.get("/api/offerte/{baustelle_id}.pdf", include_in_schema=False)
+def offerte_pdf(baustelle_id: int, t: str = ""):
+    if not offerte.link_ok(baustelle_id, t) or not offerte.pdf_pfad(baustelle_id).exists():
+        raise HTTPException(404, "Link abgelaufen")
+    b = _baustelle(baustelle_id)
+    return FileResponse(offerte.pdf_pfad(baustelle_id), media_type="application/pdf",
+                        filename=f"Offerte {b['kunde']}.pdf", content_disposition_type="inline")
 
 
 # ---------------------------------------------------------------- PC-Sync (Admin)

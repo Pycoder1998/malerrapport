@@ -50,6 +50,18 @@ CREATE TABLE IF NOT EXISTS baustellen (
     created_at TEXT NOT NULL,
     created_by INTEGER REFERENCES workers(id)
 );
+CREATE TABLE IF NOT EXISTS positionen (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    baustelle_id     INTEGER NOT NULL REFERENCES baustellen(id),
+    sort             INTEGER NOT NULL DEFAULT 0,
+    nr               TEXT NOT NULL DEFAULT '',
+    text             TEXT NOT NULL,
+    menge            REAL,
+    einheit          TEXT NOT NULL DEFAULT '',
+    erledigt_am      TEXT,            -- Datum des Rapports
+    erledigt_von     INTEGER REFERENCES workers(id),
+    erledigt_rapport TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_reports_datum ON reports(datum);
 CREATE INDEX IF NOT EXISTS idx_entries_worker ON entries(worker_id);
 """
@@ -72,7 +84,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(reports)")}
     if "baustelle_id" not in cols:
         conn.execute("ALTER TABLE reports ADD COLUMN baustelle_id INTEGER REFERENCES baustellen(id)")
+    if "regie" not in cols:
+        conn.execute("ALTER TABLE reports ADD COLUMN regie TEXT NOT NULL DEFAULT '[]'")
+    bcols = {r["name"] for r in conn.execute("PRAGMA table_info(baustellen)")}
+    if "offerte_am" not in bcols:
+        conn.execute("ALTER TABLE baustellen ADD COLUMN offerte_am TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_reports_baustelle ON reports(baustelle_id, datum)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_positionen_baustelle ON positionen(baustelle_id, sort)")
     conn.commit()
 
 

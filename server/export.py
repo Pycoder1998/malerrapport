@@ -98,6 +98,19 @@ def build_pdf(conn, report_id: str) -> str:
     ]))
     story += [info, Paragraph("Ausgeführte Arbeiten", h2), p(r["arbeiten"])]
 
+    # Offert-Positionen, die mit diesem Rapport erledigt wurden
+    erledigt = conn.execute(
+        "SELECT nr, text, menge, einheit FROM positionen WHERE erledigt_rapport = ? ORDER BY sort, id",
+        (report_id,)).fetchall()
+    if erledigt:
+        erows = [["Pos.", "Arbeit laut Offerte", "Menge"]]
+        for e in erledigt:
+            menge = f"{mat.fmt_menge(e['menge'])} {e['einheit']}".strip() if e["menge"] is not None else e["einheit"]
+            erows.append([e["nr"], p(e["text"]), menge])
+        et = Table(erows, colWidths=[18 * mm, 122 * mm, 30 * mm])
+        et.setStyle(TableStyle(grid.getCommands() + [("ALIGN", (2, 0), (2, -1), "RIGHT")]))
+        story += [Paragraph("Erledigt laut Offerte", h2), et]
+
     # Stunden
     rows = [["Mitarbeiter", "Beginn", "Ende", "Pause", "Stunden"]]
     total = 0
@@ -113,6 +126,25 @@ def build_pdf(conn, report_id: str) -> str:
     ])
     t.setStyle(st)
     story += [Paragraph("Arbeitszeit", h2), t]
+
+    # Regiearbeiten (nicht in der Offerte, nach Aufwand)
+    regie = json.loads(r["regie"] or "[]") if "regie" in r.keys() else []
+    if regie:
+        rrows = [["Regiearbeit", "Mitarbeiter", "Stunden"]]
+        rtotal = 0
+        for rg in regie:
+            rrows.append([p(rg["beschreibung"]), rg.get("worker_name", ""), fmt_h(rg["minuten"])])
+            rtotal += rg["minuten"]
+        rrows.append(["Total Regie", "", fmt_h(rtotal)])
+        rt = Table(rrows, colWidths=[100 * mm, 40 * mm, 30 * mm])
+        rt.setStyle(TableStyle(grid.getCommands() + [
+            ("ALIGN", (2, 0), (2, -1), "RIGHT"),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#f4f4f4")),
+        ]))
+        story += [Paragraph("Regiearbeiten", h2),
+                  Paragraph("Nicht in der Offerte enthalten – Abrechnung nach Aufwand. "
+                            "Die Regiestunden sind in der Arbeitszeit oben enthalten.", small), rt]
 
     # Material
     story.append(Paragraph("Material", h2))
@@ -132,6 +164,8 @@ def build_pdf(conn, report_id: str) -> str:
                 menge_txt = f"+{mat.fmt_menge(menge)}" if menge > 0 else "–"
             else:
                 hinweis, menge_txt = "", mat.fmt_menge(menge)
+            if m.get("regie"):
+                hinweis = ("Regie · " + hinweis) if hinweis else "Regie"
             mrows.append([p(m.get("artikel", "")), menge_txt, m.get("einheit", ""),
                           Paragraph(hinweis, small)])
         mt = Table(mrows, colWidths=[72 * mm, 20 * mm, 20 * mm, 58 * mm])
@@ -248,6 +282,58 @@ def build_excel(conn) -> str:
         ws.page_setup.orientation = "landscape"
         ws.page_setup.fitToWidth = 1
         ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    # Regie: Stunden + Material, die nicht in der Offerte sind
+    wr = wb.create_sheet("Regie")
+    wr.append(["Datum", "Rapport", "Kunde", "Objekt", "Art", "Beschreibung / Artikel",
+               "Mitarbeiter", "Stunden", "Menge", "Einheit"])
+    for c in wr[1]:
+        c.font = BOLD
+        c.fill = HEAD_FILL
+        c.border = BORDER
+    for r in conn.execute("SELECT nr, datum, kunde, objekt, regie, material FROM reports "
+                          "ORDER BY datum DESC, nr DESC"):
+        for rg in json.loads(r["regie"] or "[]"):
+            wr.append([date.fromisoformat(r["datum"]), r["nr"], r["kunde"], r["objekt"], "Arbeit",
+                       rg["beschreibung"], rg.get("worker_name", ""), round(rg["minuten"] / 60, 2), None, None])
+        for m in json.loads(r["material"] or "[]"):
+            if m.get("regie"):
+                wr.append([date.fromisoformat(r["datum"]), r["nr"], r["kunde"], r["objekt"], "Material",
+                           m.get("artikel", ""), "", None, m.get("menge"), m.get("einheit", "")])
+    for row in wr.iter_rows(min_row=2):
+        row[0].number_format = "DD.MM.YYYY"
+        row[7].number_format = "0.00"
+    for col, w in zip("ABCDEFGHIJ", [12, 11, 24, 24, 9, 40, 16, 9, 8, 8]):
+        wr.column_dimensions[col].width = w
+    wr.freeze_panes = "A2"
+    if wr.max_row > 1:
+        wr.auto_filter.ref = f"A1:J{wr.max_row}"
+
+    # Offert-Positionen: was ist erledigt, was ist noch offen
+    wp = wb.create_sheet("Offert-Positionen")
+    wp.append(["Kunde", "Objekt", "Pos.", "Arbeit", "Menge", "Einheit", "Erledigt am", "Erledigt von"])
+    for c in wp[1]:
+        c.font = BOLD
+        c.fill = HEAD_FILL
+        c.border = BORDER
+    gruen = PatternFill("solid", fgColor="E2F0D9")
+    for r in conn.execute("""
+        SELECT b.kunde, b.objekt, p.nr, p.text, p.menge, p.einheit, p.erledigt_am, w.name
+        FROM positionen p JOIN baustellen b ON b.id = p.baustelle_id
+        LEFT JOIN workers w ON w.id = p.erledigt_von
+        WHERE b.aktiv = 1 ORDER BY b.kunde, p.sort, p.id"""):
+        wp.append([r["kunde"], r["objekt"], r["nr"], r["text"], r["menge"], r["einheit"],
+                   date.fromisoformat(r["erledigt_am"]) if r["erledigt_am"] else "offen", r["name"] or ""])
+        row = wp[wp.max_row]
+        row[6].number_format = "DD.MM.YYYY"
+        if r["erledigt_am"]:
+            for c in row:
+                c.fill = gruen
+    for col, w in zip("ABCDEFGH", [24, 24, 8, 50, 8, 8, 12, 16]):
+        wp.column_dimensions[col].width = w
+    wp.freeze_panes = "A2"
+    if wp.max_row > 1:
+        wp.auto_filter.ref = f"A1:H{wp.max_row}"
 
     # Material pro Baustelle und Tag – jeder Artikel nur einmal gezählt
     wm = wb.create_sheet("Material pro Baustelle")
