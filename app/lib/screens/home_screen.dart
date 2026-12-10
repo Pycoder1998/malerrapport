@@ -63,6 +63,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final m = await store.api.stundenMonat(_monatKey);
       await store.workersAktualisieren();
+      await store.baustellenAktualisieren();
       _offline = false;
       _minuten = m.minuten;
       _tage = m.tage;

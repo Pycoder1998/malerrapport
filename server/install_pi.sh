@@ -20,7 +20,9 @@ python -c 'import venv' || { echo "Python-venv fehlt"; exit 1; }
 
 echo "== Datei nach $ZIEL"
 mkdir -p "$ZIEL/server" "$ZIEL/data"
-cp "$HIER"/{app.py,db.py,export.py,manage.py,requirements.txt} "$ZIEL/server/"
+cp "$HIER"/{app.py,db.py,export.py,material.py,manage.py,requirements.txt} "$ZIEL/server/"
+rm -rf "$ZIEL/server/web"
+[ -f "$HIER/web/index.html" ] && cp -r "$HIER/web" "$ZIEL/server/web" && echo "   Web-App (iPhone) dabei"
 chown -R "$BENUTZER": "$ZIEL"
 
 echo "== Python-Umgebig"
@@ -64,4 +66,4 @@ echo
 echo "Fertig. Nächschti Schritt:"
 echo "  malerrapport add \"Robin\" --admin        # Mitarbeiter mit Code"
 echo "  malerrapport add \"Büro-PC\" --sync-only  # Code für dä PC vom Vater"
-echo "  Reverse-Proxy: rapport.<domain>  ->  127.0.0.1:$PORT"
+echo "  Web-App fürs iPhone: https://cipher-messenger.ch:8443/rapport/app/"

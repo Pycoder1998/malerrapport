@@ -83,29 +83,96 @@ class ZeitEintrag {
   };
 }
 
+String normText(String s) =>
+    s.toLowerCase().split(RegExp(r'\s+')).where((t) => t.isNotEmpty).join(' ');
+
+String fmtMenge(double d) => d == d.roundToDouble()
+    ? d.toInt().toString()
+    : d
+          .toStringAsFixed(2)
+          .replaceAll(RegExp(r'0+$'), '')
+          .replaceAll(RegExp(r'\.$'), '');
+
 class MaterialPos {
   String artikel;
   double menge;
   String einheit;
 
-  MaterialPos({this.artikel = '', this.menge = 0, this.einheit = ''});
+  /// true = Material, das ein anderer auf dieser Baustelle schon erfasst hat.
+  /// [menge] ist dann nur die zusätzliche Menge (oft 0).
+  bool mitbenutzt;
+
+  MaterialPos({
+    this.artikel = '',
+    this.menge = 0,
+    this.einheit = '',
+    this.mitbenutzt = false,
+  });
+
+  String get schluessel => '${normText(artikel)}|${normText(einheit)}';
 
   factory MaterialPos.fromJson(Map<String, dynamic> j) => MaterialPos(
     artikel: j['artikel'] as String,
     menge: (j['menge'] as num).toDouble(),
     einheit: (j['einheit'] ?? '') as String,
+    mitbenutzt: (j['mitbenutzt'] ?? false) as bool,
   );
 
   Map<String, dynamic> toJson() => {
     'artikel': artikel,
     'menge': menge,
     'einheit': einheit,
+    'mitbenutzt': mitbenutzt,
   };
+}
+
+class Baustelle {
+  final int id;
+  final String kunde;
+  final String adresse;
+  final String objekt;
+  const Baustelle(this.id, this.kunde, this.adresse, this.objekt);
+
+  String get titel => objekt.isEmpty ? kunde : '$kunde · $objekt';
+
+  factory Baustelle.fromJson(Map<String, dynamic> j) => Baustelle(
+    j['id'] as int,
+    j['kunde'] as String,
+    (j['adresse'] ?? '') as String,
+    (j['objekt'] ?? '') as String,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kunde': kunde,
+    'adresse': adresse,
+    'objekt': objekt,
+  };
+}
+
+/// Material, das andere heute auf derselben Baustelle schon erfasst haben.
+class GeteiltesMaterial {
+  final String artikel;
+  final String einheit;
+  final double menge;
+  final List<String> von;
+  const GeteiltesMaterial(this.artikel, this.einheit, this.menge, this.von);
+
+  String get schluessel => '${normText(artikel)}|${normText(einheit)}';
+
+  factory GeteiltesMaterial.fromJson(Map<String, dynamic> j) =>
+      GeteiltesMaterial(
+        j['artikel'] as String,
+        (j['einheit'] ?? '') as String,
+        (j['menge'] as num).toDouble(),
+        (j['von'] as List).cast<String>(),
+      );
 }
 
 class Rapport {
   final String id;
   DateTime datum;
+  int? baustelleId;
   String kunde;
   String adresse;
   String objekt;
@@ -121,6 +188,7 @@ class Rapport {
   Rapport({
     String? id,
     DateTime? datum,
+    this.baustelleId,
     this.kunde = '',
     this.adresse = '',
     this.objekt = '',
@@ -145,7 +213,7 @@ class Rapport {
   /// Liste der Probleme, leer = darf gesendet werden.
   List<String> pruefen() {
     final p = <String>[];
-    if (kunde.trim().isEmpty) p.add('Kunde fehlt');
+    if (kunde.trim().isEmpty) p.add('Baustelle fehlt');
     if (eintraege.isEmpty) p.add('Mindestens ein Mitarbeiter mit Arbeitszeit');
     final ids = <int>{};
     for (final e in eintraege) {
@@ -165,6 +233,7 @@ class Rapport {
   factory Rapport.fromJson(Map<String, dynamic> j) => Rapport(
     id: j['id'] as String,
     datum: DateTime.parse(j['datum'] as String),
+    baustelleId: j['baustelle_id'] as int?,
     kunde: j['kunde'] as String,
     adresse: j['adresse'] as String,
     objekt: j['objekt'] as String,
@@ -185,6 +254,7 @@ class Rapport {
   Map<String, dynamic> toJson() => {
     'id': id,
     'datum': isoDatum(datum),
+    'baustelle_id': baustelleId,
     'kunde': kunde,
     'adresse': adresse,
     'objekt': objekt,
@@ -201,6 +271,7 @@ class Rapport {
   Map<String, dynamic> toApiJson() => {
     'id': id,
     'datum': isoDatum(datum),
+    'baustelle_id': baustelleId,
     'kunde': kunde.trim(),
     'adresse': adresse.trim(),
     'objekt': objekt.trim(),

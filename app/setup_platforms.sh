@@ -3,7 +3,7 @@
 # Einmal ausführen im app/-Ordner:  ./setup_platforms.sh ch.deinname
 set -euo pipefail
 ORG="${1:-ch.malerrapport}"
-flutter create --platforms=android,ios --org "$ORG" --project-name malerrapport .
+flutter create --platforms=android,ios,web --org "$ORG" --project-name malerrapport .
 # Biispiel-Test vo flutter create passt nöd zur App
 rm -f test/widget_test.dart
 rmdir test 2>/dev/null || true

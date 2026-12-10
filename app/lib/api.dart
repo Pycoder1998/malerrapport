@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -37,12 +36,11 @@ class Api {
       r = await req().timeout(_timeout);
     } on TimeoutException {
       throw ApiException('Server antwortet nicht', retry: true);
-    } on SocketException {
-      throw ApiException('Keine Verbindung zum Server', retry: true);
     } on http.ClientException {
       throw ApiException('Keine Verbindung zum Server', retry: true);
-    } on HandshakeException {
-      throw ApiException('Sichere Verbindung fehlgeschlagen', retry: true);
+    } catch (_) {
+      // Socket-/TLS-Fehler (Handy) bzw. Netzwerkfehler (Browser)
+      throw ApiException('Keine Verbindung zum Server', retry: true);
     }
     final body = utf8.decode(r.bodyBytes);
     if (r.statusCode >= 200 && r.statusCode < 300) {
@@ -128,5 +126,91 @@ class Api {
       () => http.get(_u('/api/hours/me', {'month': month}), headers: _headers),
     ) as Map<String, dynamic>;
     return (minuten: j['minutes'] as int, tage: j['tage'] as int);
+  }
+
+  // ------------------------------------------------------------ Baustellen
+
+  Future<List<Baustelle>> baustellen() async {
+    if (demo) return Store.i.baustellen;
+    final j = await _send(
+      () => http.get(_u('/api/baustellen'), headers: _headers),
+    ) as List;
+    return j.map((e) => Baustelle.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<Baustelle> baustelleAnlegen(
+    String kunde,
+    String adresse,
+    String objekt,
+  ) async {
+    if (demo) {
+      final b = Baustelle(
+        Store.i.baustellen.fold(0, (m, b) => b.id > m ? b.id : m) + 1,
+        kunde.trim(),
+        adresse.trim(),
+        objekt.trim(),
+      );
+      return b;
+    }
+    final j = await _send(
+      () => http.post(
+        _u('/api/baustellen'),
+        headers: _headers,
+        body: jsonEncode({
+          'kunde': kunde,
+          'adresse': adresse,
+          'objekt': objekt,
+        }),
+      ),
+    );
+    return Baustelle.fromJson(j as Map<String, dynamic>);
+  }
+
+  /// Was andere heute auf dieser Baustelle schon an Material erfasst haben.
+  Future<List<GeteiltesMaterial>> baustelleMaterial(
+    int baustelleId,
+    DateTime datum,
+    String ohneRapport,
+  ) async {
+    if (demo) {
+      final summe =
+          <
+            String,
+            ({String artikel, String einheit, double menge, List<String> von})
+          >{};
+      for (final r in Store.i.rapporte) {
+        if (r.status != RapportStatus.gesendet || r.id == ohneRapport) continue;
+        if (r.baustelleId != baustelleId ||
+            isoDatum(r.datum) != isoDatum(datum)) {
+          continue;
+        }
+        final wer = r.eintraege.isEmpty ? '?' : r.eintraege.first.workerName;
+        for (final m in r.material) {
+          final a = summe[m.schluessel];
+          summe[m.schluessel] = (
+            artikel: a?.artikel ?? m.artikel,
+            einheit: a?.einheit ?? m.einheit,
+            menge: (a?.menge ?? 0) + m.menge,
+            von: [...?a?.von, if (!(a?.von.contains(wer) ?? false)) wer],
+          );
+        }
+      }
+      return [
+        for (final a in summe.values)
+          GeteiltesMaterial(a.artikel, a.einheit, a.menge, a.von),
+      ];
+    }
+    final j = await _send(
+      () => http.get(
+        _u('/api/baustellen/$baustelleId/material', {
+          'datum': isoDatum(datum),
+          'ohne_rapport': ohneRapport,
+        }),
+        headers: _headers,
+      ),
+    ) as List;
+    return j
+        .map((e) => GeteiltesMaterial.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 }

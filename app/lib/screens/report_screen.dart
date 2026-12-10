@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart' show AppFarben;
 import '../models.dart';
 import '../store.dart';
+import '../api.dart';
+import 'baustelle_picker.dart';
 
 const _pausen = [0, 15, 30, 45, 60, 75, 90, 120];
 
@@ -22,7 +24,63 @@ class _ReportScreenState extends State<ReportScreen> {
   bool _dirty = false;
   bool _sending = false;
 
+  /// Material, das andere heute auf derselben Baustelle schon erfasst haben.
+  List<GeteiltesMaterial>? _geteilt;
+  bool _geteiltOffline = false;
+
   bool get ro => !r.bearbeitbar;
+
+  @override
+  void initState() {
+    super.initState();
+    _geteiltLaden();
+  }
+
+  Future<void> _geteiltLaden() async {
+    final id = r.baustelleId;
+    if (id == null || ro) return;
+    try {
+      final g = await store.api.baustelleMaterial(id, r.datum, r.id);
+      if (!mounted) return;
+      setState(() {
+        _geteilt = g;
+        _geteiltOffline = false;
+      });
+    } on ApiException {
+      if (mounted) {
+        setState(() {
+          _geteilt = null;
+          _geteiltOffline = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _baustelleWaehlen() async {
+    final b = await baustelleWaehlen(context);
+    if (b == null) return;
+    _changed(() {
+      r.baustelleId = b.id;
+      r.kunde = b.kunde;
+      r.adresse = b.adresse;
+      r.objekt = b.objekt;
+      _geteilt = null;
+    });
+    _geteiltLaden();
+  }
+
+  void _mitbenutzen(GeteiltesMaterial g) {
+    _changed(
+      () => r.material.add(
+        MaterialPos(
+          artikel: g.artikel,
+          einheit: g.einheit,
+          menge: 0,
+          mitbenutzt: true,
+        ),
+      ),
+    );
+  }
 
   void _changed(VoidCallback fn) {
     setState(fn);
@@ -45,7 +103,10 @@ class _ReportScreenState extends State<ReportScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 30)),
     );
-    if (d != null) _changed(() => r.datum = d);
+    if (d != null) {
+      _changed(() => r.datum = d);
+      _geteiltLaden();
+    }
   }
 
   Future<String?> _zeitWaehlen(String aktuell) async {
@@ -347,7 +408,163 @@ class _ReportScreenState extends State<ReportScreen> {
     );
   }
 
+  List<Widget> _geteiltBlock() {
+    if (_geteiltOffline) {
+      return const [
+        Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: Text(
+            'Offline – Material der anderen auf dieser Baustelle wird geladen, '
+            'sobald Internet da ist.',
+            style: TextStyle(color: AppFarben.textLeise, fontSize: 13),
+          ),
+        ),
+      ];
+    }
+    final g = _geteilt;
+    if (g == null || g.isEmpty) return const [];
+    return [
+      Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEEF3F8),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFD5E1EC)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Heute auf dieser Baustelle schon erfasst',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 2),
+            const Text(
+              'Hast du davon auch gebraucht? Dann wird es nicht doppelt gezählt.',
+              style: TextStyle(color: AppFarben.textLeise, fontSize: 13),
+            ),
+            const SizedBox(height: 6),
+            for (final m in g) _geteiltZeile(m),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _geteiltZeile(GeteiltesMaterial m) {
+    final drin = r.material.any((x) => x.schluessel == m.schluessel);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  m.artikel,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  '${fmtMenge(m.menge)} ${m.einheit} · ${m.von.join(', ')}',
+                  style: const TextStyle(
+                    color: AppFarben.textLeise,
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (drin)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.check, size: 18, color: AppFarben.ok),
+                  SizedBox(width: 4),
+                  Text(
+                    'Übernommen',
+                    style: TextStyle(
+                      color: AppFarben.ok,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            OutlinedButton(
+              onPressed: () => _mitbenutzen(m),
+              child: const Text('Auch gebraucht'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _gemeinsamZeile(MaterialPos m) {
+    return Padding(
+      key: ObjectKey(m),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  m.artikel,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const Text(
+                  'Gemeinsam genutzt',
+                  style: TextStyle(color: AppFarben.akzent, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 2,
+            child: TextFormField(
+              initialValue: m.menge == 0 ? '' : _zahl(m.menge),
+              readOnly: ro,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+              ],
+              decoration: const InputDecoration(
+                labelText: '+ Menge',
+                hintText: '0',
+              ),
+              onChanged: (v) {
+                m.menge = double.tryParse(v.replaceAll(',', '.')) ?? 0;
+                _dirty = true;
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 2,
+            child: Text(m.einheit, textAlign: TextAlign.center),
+          ),
+          if (!ro)
+            IconButton(
+              icon: const Icon(Icons.close, size: 20),
+              color: AppFarben.textLeise,
+              onPressed: () => _changed(() => r.material.remove(m)),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _materialZeile(MaterialPos m) {
+    if (m.mitbenutzt) return _gemeinsamZeile(m);
     return Padding(
       key: ObjectKey(m),
       padding: const EdgeInsets.only(bottom: 10),
@@ -505,9 +722,28 @@ class _ReportScreenState extends State<ReportScreen> {
                   onTap: ro ? null : _datumWaehlen,
                 ),
               ),
-              _feld('Kunde', r.kunde, (v) => r.kunde = v),
-              _feld('Adresse', r.adresse, (v) => r.adresse = v),
-              _feld('Objekt / Baustelle', r.objekt, (v) => r.objekt = v),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: _Auswahlfeld(
+                  label: 'Baustelle',
+                  wert: r.kunde.isEmpty ? 'Baustelle wählen' : r.kunde,
+                  icon: Icons.home_work_outlined,
+                  onTap: ro ? null : _baustelleWaehlen,
+                ),
+              ),
+              if (r.objekt.isNotEmpty || r.adresse.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                  child: Text(
+                    [
+                      r.objekt,
+                      r.adresse,
+                    ].where((t) => t.isNotEmpty).join(' · '),
+                    style: const TextStyle(color: AppFarben.textLeise),
+                  ),
+                )
+              else
+                const SizedBox(height: 6),
               _feld(
                 'Ausgeführte Arbeiten',
                 r.arbeiten,
@@ -529,6 +765,7 @@ class _ReportScreenState extends State<ReportScreen> {
           _Sektion(
             titel: 'Material',
             children: [
+              if (!ro && r.baustelleId != null) ..._geteiltBlock(),
               if (r.material.isEmpty)
                 const Padding(
                   padding: EdgeInsets.only(bottom: 4),

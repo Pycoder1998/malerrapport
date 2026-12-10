@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS entries (
     pause_min  INTEGER NOT NULL DEFAULT 0,
     minutes    INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS baustellen (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kunde      TEXT NOT NULL,
+    adresse    TEXT NOT NULL DEFAULT '',
+    objekt     TEXT NOT NULL DEFAULT '',
+    aktiv      INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    created_by INTEGER REFERENCES workers(id)
+);
 CREATE INDEX IF NOT EXISTS idx_reports_datum ON reports(datum);
 CREATE INDEX IF NOT EXISTS idx_entries_worker ON entries(worker_id);
 """
@@ -54,7 +63,17 @@ def connect() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Ältere Datenbanken nachrüsten (Spalten kommen nur dazu, nie weg)."""
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(reports)")}
+    if "baustelle_id" not in cols:
+        conn.execute("ALTER TABLE reports ADD COLUMN baustelle_id INTEGER REFERENCES baustellen(id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_reports_baustelle ON reports(baustelle_id, datum)")
+    conn.commit()
 
 
 def hash_token(token: str) -> str:

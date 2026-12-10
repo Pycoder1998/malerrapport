@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 import db
 import export
+import material as mat
 
 app = FastAPI(title="Malerrapport", version="1.0")
 conn = db.connect()
@@ -78,11 +80,15 @@ class MaterialIn(BaseModel):
     artikel: str = Field(..., min_length=1, max_length=200)
     menge: float = Field(..., ge=0)
     einheit: str = Field("", max_length=20)
+    # True = Material, das ein anderer auf dieser Baustelle schon erfasst hat;
+    # menge ist dann nur die zusätzliche Menge (oft 0)
+    mitbenutzt: bool = False
 
 
 class ReportIn(BaseModel):
     id: str = Field(..., min_length=8, max_length=64)
     datum: date
+    baustelle_id: Optional[int] = None
     kunde: str = Field(..., min_length=1, max_length=200)
     adresse: str = Field("", max_length=300)
     objekt: str = Field("", max_length=200)
@@ -90,6 +96,12 @@ class ReportIn(BaseModel):
     bemerkungen: str = Field("", max_length=3000)
     eintraege: List[EntryIn] = Field(..., min_length=1)
     material: List[MaterialIn] = []
+
+
+class BaustelleIn(BaseModel):
+    kunde: str = Field(..., min_length=1, max_length=200)
+    adresse: str = Field("", max_length=300)
+    objekt: str = Field("", max_length=200)
 
 
 # ---------------------------------------------------------------- Endpunkte
@@ -131,6 +143,13 @@ def submit_report(rep: ReportIn, w=Depends(current_worker)):
             seen.add(e.worker_id)
             calc.append((e, e.minutes()))
 
+        if rep.baustelle_id is not None:
+            b = conn.execute("SELECT * FROM baustellen WHERE id = ?", (rep.baustelle_id,)).fetchone()
+            if not b:
+                raise HTTPException(422, "Baustelle unbekannt")
+            # Stammdaten immer von der Baustelle – so ist die Schreibweise überall gleich
+            rep.kunde, rep.adresse, rep.objekt = b["kunde"], b["adresse"], b["objekt"]
+
         year = rep.datum.year
         last = conn.execute("SELECT COALESCE(MAX(CAST(substr(nr, 6) AS INTEGER)), 0) FROM reports "
                             "WHERE nr LIKE ?", (f"{year}-%",)).fetchone()[0]
@@ -140,10 +159,11 @@ def submit_report(rep: ReportIn, w=Depends(current_worker)):
             with conn:
                 conn.execute(
                     "INSERT INTO reports (id, nr, author_id, datum, kunde, adresse, objekt, arbeiten,"
-                    " bemerkungen, material, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    " bemerkungen, material, created_at, baustelle_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (rep.id, nr, w["id"], rep.datum.isoformat(), rep.kunde.strip(), rep.adresse.strip(),
                      rep.objekt.strip(), rep.arbeiten.strip(), rep.bemerkungen.strip(),
-                     json.dumps([m.model_dump() for m in rep.material], ensure_ascii=False), now))
+                     json.dumps([m.model_dump() for m in rep.material], ensure_ascii=False), now,
+                     rep.baustelle_id))
                 conn.executemany(
                     "INSERT INTO entries (report_id, worker_id, start, ende, pause_min, minutes)"
                     " VALUES (?,?,?,?,?,?)",
@@ -185,6 +205,53 @@ def my_hours(month: str = Query(..., pattern=r"^\d{4}-\d{2}$"), w=Depends(curren
     return {"month": month, "minutes": row["minutes"], "tage": row["tage"]}
 
 
+# ---------------------------------------------------------------- Baustellen
+
+@app.get("/api/baustellen")
+def baustellen(_=Depends(current_worker)):
+    rows = conn.execute("""
+        SELECT b.id, b.kunde, b.adresse, b.objekt,
+               (SELECT MAX(datum) FROM reports r WHERE r.baustelle_id = b.id) AS zuletzt
+        FROM baustellen b WHERE b.aktiv = 1
+        ORDER BY COALESCE(zuletzt, b.created_at) DESC
+    """).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/baustellen")
+def baustelle_anlegen(b: BaustelleIn, w=Depends(current_worker)):
+    kunde, adresse, objekt = b.kunde.strip(), b.adresse.strip(), b.objekt.strip()
+    with write_lock:
+        # gleiche Baustelle schon da? (Gross/Klein und Leerzeichen egal)
+        for r in conn.execute("SELECT * FROM baustellen WHERE aktiv = 1"):
+            if mat.norm(r["kunde"]) == mat.norm(kunde) and mat.norm(r["objekt"]) == mat.norm(objekt):
+                return {"id": r["id"], "kunde": r["kunde"], "adresse": r["adresse"],
+                        "objekt": r["objekt"], "neu": False}
+        with conn:
+            cur = conn.execute(
+                "INSERT INTO baustellen (kunde, adresse, objekt, created_at, created_by) VALUES (?,?,?,?,?)",
+                (kunde, adresse, objekt, datetime.now().isoformat(timespec="seconds"), w["id"]))
+        return {"id": cur.lastrowid, "kunde": kunde, "adresse": adresse, "objekt": objekt, "neu": True}
+
+
+@app.get("/api/baustellen/{baustelle_id}/material")
+def baustelle_material(baustelle_id: int, datum: date, ohne_rapport: str = "",
+                       _=Depends(current_worker)):
+    """Was andere auf dieser Baustelle an diesem Tag schon an Material erfasst haben."""
+    rows = [r for r in mat.alle_rapporte(conn, baustelle_id, datum.isoformat()) if r["id"] != ohne_rapport]
+    tage = mat.zusammenfassen(rows)
+    out = []
+    for artikel in (tage.get((("id", baustelle_id), datum.isoformat())) or {}).values():
+        out.append({
+            "artikel": artikel["artikel"],
+            "einheit": artikel["einheit"],
+            "menge": artikel["menge"],
+            "von": artikel["erfasst_von"] + [n for n in artikel["mitbenutzt_von"]
+                                             if n not in artikel["erfasst_von"]],
+        })
+    return sorted(out, key=lambda a: mat.norm(a["artikel"]))
+
+
 # ---------------------------------------------------------------- PC-Sync (Admin)
 
 @app.get("/api/admin/files")
@@ -215,3 +282,14 @@ def get_file(path: str, _=Depends(admin)):
     if not target.is_relative_to(db.OUT_DIR) or not target.is_file():
         raise HTTPException(404, "Datei nicht gefunden")
     return FileResponse(target)
+
+
+# ---------------------------------------------------------------- Web-App (iPhone)
+
+WEB_DIR = Path(__file__).parent / "web"
+if (WEB_DIR / "index.html").exists():
+    app.mount("/app", StaticFiles(directory=WEB_DIR, html=True), name="web")
+
+    @app.get("/", include_in_schema=False)
+    def _start():
+        return RedirectResponse("app/")

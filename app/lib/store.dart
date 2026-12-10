@@ -1,12 +1,16 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'models.dart';
 
 /// Standard-Server – die Arbeiter müssen nur ihren Code eingeben.
-const kStandardServer = 'https://cipher-messenger.ch:8443/rapport';
+/// Im Browser (iPhone-Web-App) ist es die Adresse, von der die App geladen wurde.
+final String kStandardServer = kIsWeb
+    ? Uri.base.resolve('..').toString().replaceAll(RegExp(r'/+$'), '')
+    : 'https://cipher-messenger.ch:8443/rapport';
 
 /// Lokaler Speicher: Zugang, Mitarbeiterliste, alle Rapporte (Entwürfe + Warteschlange).
 class Store {
@@ -36,6 +40,9 @@ class Store {
     workers = (jsonDecode(_p.getString('workers') ?? '[]') as List)
         .map((e) => Worker.fromJson(e as Map<String, dynamic>))
         .toList();
+    baustellen = (jsonDecode(_p.getString('baustellen') ?? '[]') as List)
+        .map((e) => Baustelle.fromJson(e as Map<String, dynamic>))
+        .toList();
     rapporte = [];
     for (final e in jsonDecode(_p.getString('rapporte') ?? '[]') as List) {
       try {
@@ -64,37 +71,70 @@ class Store {
     );
   }
 
-  /// Demo ohne Server: Beispiel-Mitarbeiter und -Rapporte anlegen.
+  /// Demo ohne Server: Beispiel-Mitarbeiter, -Baustellen und -Rapporte anlegen.
   Future<void> demoStarten() async {
     await anmelden(demoServer, 'demo');
     final w = Api.demoWorkers;
     final heute = DateTime.now();
     DateTime tag(int vor) => DateTime(heute.year, heute.month, heute.day - vor);
+    ZeitEintrag zeit(Worker x, String start, String ende, int pause) =>
+        ZeitEintrag(
+          workerId: x.id,
+          workerName: x.name,
+          start: start,
+          ende: ende,
+          pauseMin: pause,
+        );
+
+    const kaelin = Baustelle(
+      1,
+      'Familie Kälin',
+      'Hauptstrasse 12, 8840 Einsiedeln',
+      'EFH, Wohnzimmer + Gang',
+    );
+    const kloster = Baustelle(
+      2,
+      'Kloster Einsiedeln',
+      'Kloster 1, 8840 Einsiedeln',
+      'Gästehaus, Gang 2. OG',
+    );
+    const gemeinde = Baustelle(
+      3,
+      'Gemeinde Einsiedeln',
+      'Brüel, 8840 Einsiedeln',
+      'Schulhaus Brüel',
+    );
+    baustellen = [kaelin, kloster, gemeinde];
+    await _baustellenSpeichern();
+
+    Rapport auf(
+      Baustelle b, {
+      required DateTime datum,
+      required String arbeiten,
+      required List<ZeitEintrag> eintraege,
+      List<MaterialPos>? material,
+      RapportStatus status = RapportStatus.entwurf,
+      String? nr,
+    }) => Rapport(
+      datum: datum,
+      baustelleId: b.id,
+      kunde: b.kunde,
+      adresse: b.adresse,
+      objekt: b.objekt,
+      arbeiten: arbeiten,
+      eintraege: eintraege,
+      material: material,
+      status: status,
+      nr: nr,
+    );
+
     rapporte = [
-      Rapport(
+      // Hans war heute schon auf derselben Baustelle und hat die Farbe erfasst
+      auf(
+        kaelin,
         datum: tag(0),
-        kunde: 'Familie Kälin',
-        adresse: 'Hauptstrasse 12, 8840 Einsiedeln',
-        objekt: 'EFH, Wohnzimmer + Gang',
-        arbeiten:
-            'Wände abgedeckt, Risse gespachtelt und geschliffen. '
-            '2× gestrichen mit Dispersion weiss matt.',
-        eintraege: [
-          ZeitEintrag(
-            workerId: w[0].id,
-            workerName: w[0].name,
-            start: '07:00',
-            ende: '17:15',
-            pauseMin: 75,
-          ),
-          ZeitEintrag(
-            workerId: w[1].id,
-            workerName: w[1].name,
-            start: '07:30',
-            ende: '16:00',
-            pauseMin: 60,
-          ),
-        ],
+        arbeiten: 'Decke im Wohnzimmer 2× gestrichen.',
+        eintraege: [zeit(w[1], '07:00', '12:00', 15)],
         material: [
           MaterialPos(
             artikel: 'Dispersion weiss matt',
@@ -103,44 +143,38 @@ class Store {
           ),
           MaterialPos(artikel: 'Abdeckvlies', menge: 1.5, einheit: 'Rolle'),
         ],
+        status: RapportStatus.gesendet,
+        nr: '${heute.year}-0003',
       ),
-      Rapport(
+      // eigener Entwurf: Material noch leer – die App zeigt, was Hans schon erfasst hat
+      auf(
+        kaelin,
+        datum: tag(0),
+        arbeiten: 'Wände im Gang gespachtelt und gestrichen.',
+        eintraege: [zeit(w[0], '07:00', '16:30', 60)],
+      ),
+      auf(
+        kloster,
         datum: tag(2),
-        kunde: 'Kloster Einsiedeln',
-        objekt: 'Gästehaus, Gang 2. OG',
         arbeiten: 'Türrahmen geschliffen und lackiert.',
-        eintraege: [
-          ZeitEintrag(
-            workerId: w[0].id,
-            workerName: w[0].name,
-            start: '07:00',
-            ende: '12:00',
-            pauseMin: 15,
+        eintraege: [zeit(w[0], '07:00', '12:00', 15)],
+        material: [
+          MaterialPos(
+            artikel: 'Acryllack weiss seidenmatt',
+            menge: 0.75,
+            einheit: 'l',
           ),
         ],
         status: RapportStatus.gesendet,
         nr: '${heute.year}-0002',
       ),
-      Rapport(
+      auf(
+        gemeinde,
         datum: tag(5),
-        kunde: 'Gemeinde Einsiedeln',
-        objekt: 'Schulhaus Brüel',
         arbeiten: 'Schulzimmer 3 gestrichen.',
         eintraege: [
-          ZeitEintrag(
-            workerId: w[0].id,
-            workerName: w[0].name,
-            start: '07:00',
-            ende: '16:45',
-            pauseMin: 60,
-          ),
-          ZeitEintrag(
-            workerId: w[2].id,
-            workerName: w[2].name,
-            start: '07:00',
-            ende: '16:45',
-            pauseMin: 60,
-          ),
+          zeit(w[0], '07:00', '16:45', 60),
+          zeit(w[2], '07:00', '16:45', 60),
         ],
         status: RapportStatus.gesendet,
         nr: '${heute.year}-0001',
@@ -149,10 +183,33 @@ class Store {
     await _persist();
   }
 
+  // ------------------------------------------------------------ Baustellen
+
+  List<Baustelle> baustellen = [];
+
+  Future<void> _baustellenSpeichern() => _p.setString(
+    'baustellen',
+    jsonEncode(baustellen.map((b) => b.toJson()).toList()),
+  );
+
+  Future<void> baustellenAktualisieren() async {
+    if (demo) return;
+    baustellen = await api.baustellen();
+    await _baustellenSpeichern();
+  }
+
+  /// Neue/gewählte Baustelle zuoberst in der lokalen Liste merken.
+  Future<void> baustelleMerken(Baustelle b) async {
+    baustellen = [b, ...baustellen.where((x) => x.id != b.id)];
+    await _baustellenSpeichern();
+  }
+
   Future<void> abmelden() async {
     if (demo) {
       rapporte = [];
+      baustellen = [];
       await _persist();
+      await _baustellenSpeichern();
     }
     server = '';
     code = '';

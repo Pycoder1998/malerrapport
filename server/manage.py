@@ -9,6 +9,8 @@
   python manage.py deactivate "Hans Muster"     -> kann sich nicht mehr anmelden, Stunden bleiben
   python manage.py activate "Hans Muster"
   python manage.py rebuild                      -> alle PDFs + Excel neu erzeugen
+  python manage.py baustellen                   -> aktive Baustellen auflisten
+  python manage.py baustelle-aus 7              -> Baustelle 7 abschliessen (verschwindet aus der App)
 """
 import argparse
 import sys
@@ -26,6 +28,8 @@ def main():
     for c in ("new-code", "deactivate", "activate"):
         sub.add_parser(c).add_argument("name")
     sub.add_parser("rebuild")
+    sub.add_parser("baustellen")
+    sub.add_parser("baustelle-aus").add_argument("id", type=int)
     args = ap.parse_args()
     conn = db.connect()
 
@@ -60,6 +64,15 @@ def main():
             n = conn.execute("UPDATE workers SET active = ? WHERE name = ?",
                              (int(args.cmd == "activate"), args.name)).rowcount
         print("ok" if n else "Mitarbeiter nicht gefunden")
+
+    elif args.cmd == "baustellen":
+        for r in conn.execute("SELECT * FROM baustellen WHERE aktiv = 1 ORDER BY id"):
+            print(f"{r['id']:>4}  {r['kunde']:<28} {r['objekt']:<28} {r['adresse']}")
+
+    elif args.cmd == "baustelle-aus":
+        with conn:
+            n = conn.execute("UPDATE baustellen SET aktiv = 0 WHERE id = ?", (args.id,)).rowcount
+        print("abgeschlossen" if n else "Baustelle nicht gefunden")
 
     elif args.cmd == "rebuild":
         ids = [r["id"] for r in conn.execute("SELECT id FROM reports")]

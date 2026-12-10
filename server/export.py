@@ -17,6 +17,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from db import OUT_DIR
+import material as mat
 
 FIRMA = os.environ.get("MR_FIRMA", "Malergeschäft")
 MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli",
@@ -116,13 +117,24 @@ def build_pdf(conn, report_id: str) -> str:
     # Material
     story.append(Paragraph("Material", h2))
     if material:
-        mrows = [["Artikel", "Menge", "Einheit"]]
+        # wer hat gemeinsam genutztes Material auf dieser Baustelle erfasst?
+        andere = {}
+        if r["baustelle_id"]:
+            others = [x for x in mat.alle_rapporte(conn, r["baustelle_id"], r["datum"]) if x["id"] != r["id"]]
+            for art in (mat.zusammenfassen(others).get((("id", r["baustelle_id"]), r["datum"])) or {}).values():
+                andere[(mat.norm(art["artikel"]), mat.norm(art["einheit"]))] = art["erfasst_von"]
+        mrows = [["Artikel", "Menge", "Einheit", "Hinweis"]]
         for m in material:
-            menge = m.get("menge", "")
-            if isinstance(menge, float) and menge.is_integer():
-                menge = int(menge)
-            mrows.append([p(m.get("artikel", "")), str(menge), m.get("einheit", "")])
-        mt = Table(mrows, colWidths=[110 * mm, 30 * mm, 30 * mm])
+            menge = float(m.get("menge") or 0)
+            if m.get("mitbenutzt"):
+                von = andere.get(mat.artikel_key(m)) or []
+                hinweis = "gemeinsam genutzt" + (f" (erfasst von {', '.join(von)})" if von else "")
+                menge_txt = f"+{mat.fmt_menge(menge)}" if menge > 0 else "–"
+            else:
+                hinweis, menge_txt = "", mat.fmt_menge(menge)
+            mrows.append([p(m.get("artikel", "")), menge_txt, m.get("einheit", ""),
+                          Paragraph(hinweis, small)])
+        mt = Table(mrows, colWidths=[72 * mm, 20 * mm, 20 * mm, 58 * mm])
         mt.setStyle(TableStyle(grid.getCommands() + [("ALIGN", (1, 0), (1, -1), "RIGHT")]))
         story.append(mt)
     else:
@@ -236,6 +248,39 @@ def build_excel(conn) -> str:
         ws.page_setup.orientation = "landscape"
         ws.page_setup.fitToWidth = 1
         ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    # Material pro Baustelle und Tag – jeder Artikel nur einmal gezählt
+    wm = wb.create_sheet("Material pro Baustelle")
+    wm.append(["Datum", "Kunde", "Objekt", "Artikel", "Menge", "Einheit", "Erfasst von",
+               "Mitbenutzt von", "Hinweis"])
+    for c in wm[1]:
+        c.font = BOLD
+        c.fill = HEAD_FILL
+        c.border = BORDER
+    alle = mat.alle_rapporte(conn)
+    namen = {}
+    for r in alle:
+        namen.setdefault((mat.baustelle_key(r), r["datum"]), (r["kunde"], r["objekt"]))
+    gelb = PatternFill("solid", fgColor="FFF2CC")
+    tage = mat.zusammenfassen(alle)
+    for (bkey, datum) in sorted(tage, key=lambda k: (k[1], namen[k][0].lower()), reverse=True):
+        kunde, objekt = namen[(bkey, datum)]
+        for a in sorted(tage[(bkey, datum)].values(), key=lambda a: mat.norm(a["artikel"])):
+            doppelt = a["eigene_eintraege"] > 1
+            wm.append([date.fromisoformat(datum), kunde, objekt, a["artikel"], round(a["menge"], 2),
+                       a["einheit"], ", ".join(a["erfasst_von"]), ", ".join(a["mitbenutzt_von"]),
+                       "möglicherweise doppelt erfasst – bitte prüfen" if doppelt else ""])
+            row = wm[wm.max_row]
+            row[0].number_format = "DD.MM.YYYY"
+            row[4].number_format = "0.##"
+            if doppelt:
+                for c in row:
+                    c.fill = gelb
+    for col, w in zip("ABCDEFGHI", [12, 24, 24, 28, 9, 9, 18, 18, 40]):
+        wm.column_dimensions[col].width = w
+    wm.freeze_panes = "A2"
+    if wm.max_row > 1:
+        wm.auto_filter.ref = f"A1:I{wm.max_row}"
 
     # Alle Einträge
     ws = wb.create_sheet("Alle Einträge")
