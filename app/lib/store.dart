@@ -136,7 +136,7 @@ class Store {
       nr: nr,
     );
 
-    rapporte = [
+    demoAndere = [
       // Hans war heute schon auf derselben Baustelle und hat die Farbe erfasst
       auf(
         kaelin,
@@ -154,6 +154,13 @@ class Store {
         status: RapportStatus.gesendet,
         nr: '${heute.year}-0003',
       ),
+    ];
+    await _p.setString(
+      'demo_andere',
+      jsonEncode(demoAndere.map((r) => r.toJson()).toList()),
+    );
+
+    rapporte = [
       // eigener Entwurf: Material noch leer – die App zeigt, was Hans schon erfasst hat
       auf(
         kaelin,
