@@ -4,6 +4,7 @@ import '../api.dart';
 import '../main.dart' show AppFarben;
 import '../models.dart';
 import '../store.dart';
+import '../widgets.dart';
 
 /// Baustelle aus der Liste wählen oder neu anlegen. Gibt die gewählte Baustelle zurück.
 Future<Baustelle?> baustelleWaehlen(BuildContext context) {
@@ -215,24 +216,34 @@ class _NeueBaustelleDialogState extends State<_NeueBaustelleDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
-              controller: _kunde,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(labelText: 'Kunde'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _objekt,
-              textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
-                labelText: 'Objekt (z.B. EFH, Treppenhaus)',
+            MitLabel(
+              'Kunde',
+              TextField(
+                controller: _kunde,
+                decoration: const InputDecoration(
+                  hintText: 'z.B. Familie Muster',
+                ),
+                textCapitalization: TextCapitalization.words,
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _adresse,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(labelText: 'Adresse'),
+            MitLabel(
+              'Objekt',
+              TextField(
+                controller: _objekt,
+                decoration: const InputDecoration(
+                  hintText: 'z.B. EFH, Treppenhaus',
+                ),
+                textCapitalization: TextCapitalization.sentences,
+              ),
+            ),
+            const SizedBox(height: 12),
+            MitLabel(
+              'Adresse',
+              TextField(
+                controller: _adresse,
+                textCapitalization: TextCapitalization.words,
+              ),
             ),
             if (_fehler != null) ...[
               const SizedBox(height: 12),

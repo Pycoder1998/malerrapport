@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../main.dart' show AppFarben;
 import '../store.dart';
+import '../widgets.dart';
 import 'home_screen.dart';
 
 class SetupScreen extends StatefulWidget {
@@ -93,23 +94,27 @@ class _SetupScreenState extends State<SetupScreen> {
               ),
               const SizedBox(height: 28),
               if (_andererServer) ...[
-                TextField(
-                  controller: _server,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Server'),
+                MitLabel(
+                  'Server',
+                  TextField(
+                    controller: _server,
+                    keyboardType: TextInputType.url,
+                    autocorrect: false,
+                  ),
                 ),
                 const SizedBox(height: 12),
               ],
-              TextField(
-                controller: _code,
-                autocorrect: false,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'Zugangscode',
-                  hintText: 'XXXX-XXXX-XXXX-XXXX',
+              MitLabel(
+                'Zugangscode',
+                TextField(
+                  controller: _code,
+                  autocorrect: false,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    hintText: 'XXXX-XXXX-XXXX-XXXX',
+                  ),
+                  onSubmitted: (_) => _verbinden(),
                 ),
-                onSubmitted: (_) => _verbinden(),
               ),
               if (_fehler != null) ...[
                 const SizedBox(height: 12),

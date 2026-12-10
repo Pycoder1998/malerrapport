@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart' show AppFarben;
 import '../models.dart';
 import '../store.dart';
+import '../widgets.dart';
 import '../api.dart';
 import 'baustelle_picker.dart';
 
@@ -289,18 +290,20 @@ class _ReportScreenState extends State<ReportScreen> {
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: TextFormField(
-        initialValue: wert,
-        readOnly: ro,
-        minLines: lines,
-        maxLines: lines == 1 ? 1 : null,
-        keyboardType: lines > 1 ? TextInputType.multiline : type,
-        textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(labelText: label),
-        onChanged: (v) {
-          set(v);
-          _dirty = true;
-        },
+      child: MitLabel(
+        label,
+        TextFormField(
+          initialValue: wert,
+          readOnly: ro,
+          minLines: lines,
+          maxLines: lines == 1 ? 1 : null,
+          keyboardType: lines > 1 ? TextInputType.multiline : type,
+          textCapitalization: TextCapitalization.sentences,
+          onChanged: (v) {
+            set(v);
+            _dirty = true;
+          },
+        ),
       ),
     );
   }
@@ -516,20 +519,21 @@ class _ReportScreenState extends State<ReportScreen> {
     String? suffix,
     String? hint,
   }) {
-    return TextFormField(
-      initialValue: m.menge == 0 ? '' : _zahl(m.menge),
-      readOnly: ro,
-      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-      decoration: InputDecoration(
-        labelText: label,
-        suffixText: suffix,
-        hintText: hint,
+    return MitLabel(
+      label,
+      TextFormField(
+        initialValue: m.menge == 0 ? '' : _zahl(m.menge),
+        readOnly: ro,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+        ],
+        decoration: InputDecoration(suffixText: suffix, hintText: hint),
+        onChanged: (v) {
+          m.menge = double.tryParse(v.replaceAll(',', '.')) ?? 0;
+          _dirty = true;
+        },
       ),
-      onChanged: (v) {
-        m.menge = double.tryParse(v.replaceAll(',', '.')) ?? 0;
-        _dirty = true;
-      },
     );
   }
 
@@ -539,6 +543,7 @@ class _ReportScreenState extends State<ReportScreen> {
       key: ObjectKey(m),
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           Expanded(
             child: Column(
@@ -580,17 +585,23 @@ class _ReportScreenState extends State<ReportScreen> {
       child: Column(
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
-                child: TextFormField(
-                  initialValue: m.artikel,
-                  readOnly: ro,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(labelText: 'Artikel'),
-                  onChanged: (v) {
-                    m.artikel = v;
-                    _dirty = true;
-                  },
+                child: MitLabel(
+                  'Artikel',
+                  TextFormField(
+                    initialValue: m.artikel,
+                    readOnly: ro,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      hintText: 'z.B. Dispersion weiss',
+                    ),
+                    onChanged: (v) {
+                      m.artikel = v;
+                      _dirty = true;
+                    },
+                  ),
                 ),
               ),
               if (!ro) _entfernen(m),
@@ -598,21 +609,22 @@ class _ReportScreenState extends State<ReportScreen> {
           ),
           const SizedBox(height: 8),
           Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(child: _mengeFeld(m, label: 'Menge')),
               const SizedBox(width: 8),
               Expanded(
-                child: TextFormField(
-                  initialValue: m.einheit,
-                  readOnly: ro,
-                  decoration: const InputDecoration(
-                    labelText: 'Einheit',
-                    hintText: 'l, kg, Stk',
+                child: MitLabel(
+                  'Einheit',
+                  TextFormField(
+                    initialValue: m.einheit,
+                    readOnly: ro,
+                    decoration: const InputDecoration(hintText: 'l, kg, Stk'),
+                    onChanged: (v) {
+                      m.einheit = v;
+                      _dirty = true;
+                    },
                   ),
-                  onChanged: (v) {
-                    m.einheit = v;
-                    _dirty = true;
-                  },
                 ),
               ),
               if (!ro) const SizedBox(width: 48),
@@ -849,45 +861,37 @@ class _Auswahlfeld extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(10);
-    return Material(
-      color: AppFarben.feld,
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: const BorderSide(color: AppFarben.linie),
-      ),
-      child: InkWell(
-        borderRadius: radius,
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppFarben.textLeise,
-                      ),
+    return MitLabel(
+      label,
+      Material(
+        color: AppFarben.feld,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: const BorderSide(color: AppFarben.linie),
+        ),
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    wert,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: AppFarben.text,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      wert,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: AppFarben.text,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-              if (icon != null)
-                Icon(icon, size: 20, color: AppFarben.textLeise),
-            ],
+                if (icon != null)
+                  Icon(icon, size: 20, color: AppFarben.textLeise),
+              ],
+            ),
           ),
         ),
       ),
